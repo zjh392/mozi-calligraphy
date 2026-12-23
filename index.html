@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>墨字帖 · 楷书与行楷书法字库</title>
-  <meta name="description" content="输入文字，查看田英章楷书与荆霄鹏行楷字形；或留空按笔画浏览 6,875 个汉字。按需加载、可缓存到本机。">
+  <meta name="description" content="输入文字，查看田英章楷书与荆霄鹏行楷字形；或留空按笔画浏览 6,875 个汉字。打开后自动把全部字库缓存到本机。">
   <meta name="theme-color" content="#f3eee3">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="assets/css/style.css?v=11">
+  <link rel="stylesheet" href="assets/css/style.css?v=12">
 </head>
 <body>
   <div class="paper-grain" aria-hidden="true"></div>
@@ -109,7 +109,7 @@
               <span class="progress-text" id="loaderBarText" aria-hidden="true">0%</span>
             </div>
             <div class="loader-foot">
-              <p class="loader-hint" id="loaderHint">按需加载：用到哪一页，才加载哪一页</p>
+              <p class="loader-hint" id="loaderHint">页面打开后会自动把全部字库缓存到本机</p>
               <button class="link-btn loader-btn" id="cacheAllBtn" type="button">缓存全部到本机</button>
             </div>
           </div>
@@ -200,7 +200,7 @@ python tools/build_catalog.py</code></pre>
     <div class="noscript">墨字帖需要启用 JavaScript 才能显示字库，请在浏览器设置中允许脚本后刷新页面。</div>
   </noscript>
 
-  <script src="data/catalog.js?v=11" defer></script>
-  <script src="assets/js/app.js?v=11" defer></script>
+  <script src="data/catalog.js?v=12" defer></script>
+  <script src="assets/js/app.js?v=12" defer></script>
 </body>
 </html>

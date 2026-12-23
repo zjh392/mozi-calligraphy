@@ -41,15 +41,21 @@
   // version 2：每张扫描图集独立描述（列 × 行 × 页数），并支持同一字有多个写法
   const ATLAS_CELLS = new Map(); // fontId -> 按格位索引的定位信息
   const ATLAS_CHARS = new Map(); // fontId -> Map(字 -> [格位, ...])
+  const ATLAS_PAGE_CHARS = new Map(); // fontId -> [每页按阅读顺序的汉字]
   for (const font of ATLAS_FONTS) {
     const cfg = DATA.atlases && DATA.atlases[font.id];
     if (!cfg) continue;
     const perPage = cfg.cols * cfg.rows;
     const cells = new Array(cfg.labels.length).fill(null);
     const chars = new Map();
+    const pageChars = Array.from({ length: cfg.files.length }, () => []);
     cfg.labels.forEach((label, cell) => {
       if (!label) return;
       const pageIndex = Math.floor(cell / perPage);
+      if (DATA.entries[label]) {
+        const list = pageChars[pageIndex];
+        if (list && !list.includes(label)) list.push(label);
+      }
       const inPage = cell % perPage;
       const row = Math.floor(inPage / cfg.cols);
       const col = inPage % cfg.cols;
@@ -69,11 +75,17 @@
     });
     ATLAS_CELLS.set(font.id, cells);
     ATLAS_CHARS.set(font.id, chars);
+    ATLAS_PAGE_CHARS.set(font.id, pageChars);
   }
 
   function atlasCellList(font, ch) {
     const map = ATLAS_CHARS.get(font.id);
     return (map && map.get(ch)) || [];
+  }
+
+  function atlasPageChars(fontId, pageIndex) {
+    const pages = ATLAS_PAGE_CHARS.get(fontId);
+    return (pages && pages[pageIndex]) || [];
   }
 
   function badgeKey(styleKey) {
@@ -286,6 +298,21 @@
     return RESOURCE_BY_KEY.get(`atlas:${fontId}:${pageIndex}`);
   }
 
+  // 字帖预览时按输入文字的先后顺序展示正在下载的字
+  function orderCharsForText(chars) {
+    const result = chars.filter(Boolean);
+    if (!result.length || !state.text.trim()) return result;
+    const textChars = Array.from(state.text);
+    return result.sort((a, b) => {
+      const ia = textChars.indexOf(a);
+      const ib = textChars.indexOf(b);
+      if (ia === -1 && ib === -1) return 0;
+      if (ia === -1) return 1;
+      if (ib === -1) return -1;
+      return ia - ib;
+    });
+  }
+
   function updateLoaderUI() {
     if (!loaderCard) return;
     let loaded = 0;
@@ -328,7 +355,35 @@
         ? '全部字库已加载完成，本次可正常使用（部分资源未能写入本机缓存）'
         : '全部字形已加载完成（当前环境不支持本机缓存）';
     } else if (cachingAll) {
-      hint = `正在缓存全部字库… 已加载 ${formatMB(loaded)} / ${formatMB(total)}`;
+      const atlasActive = active.filter((r) => r.kind === 'atlas');
+      const fontActive = active.filter((r) => r.kind === 'font');
+      let detail = '';
+      // 用户正在输入文字时，优先显示这段文字里正随自动缓存一起下载的字
+      if (state.text.trim() && atlasActive.length) {
+        const textChars = Array.from(new Set(Array.from(state.text)));
+        const activeChars = new Set();
+        for (const res of atlasActive) {
+          for (const ch of res.chars || []) activeChars.add(ch);
+        }
+        const current = textChars.filter((ch) => activeChars.has(ch));
+        if (current.length) {
+          detail = `（正在下载：${current.slice(0, 8).join('、')}${current.length > 8 ? ` 等 ${current.length} 字` : ''}）`;
+        }
+      }
+      if (!detail && atlasActive.length) {
+        const first = atlasActive[0];
+        const pageChars = orderCharsForText(first.chars || []);
+        const charText = pageChars.length
+          ? `：${pageChars.slice(0, 8).join('、')}${pageChars.length > 8 ? '…' : ''}`
+          : '';
+        const morePages = atlasActive.length > 1 ? ` 等 ${atlasActive.length} 页图集` : '';
+        detail = `（${first.label}${charText}${morePages}）`;
+      }
+      if (fontActive.length) {
+        const fontNames = fontActive.map((r) => r.label).join('、');
+        detail += detail ? `，另加载 ${fontNames}` : `（${fontNames}）`;
+      }
+      hint = `正在缓存全部字库${detail}… 已加载 ${formatMB(loaded)} / ${formatMB(total)}`;
     } else if (active.length) {
       const atlasActive = active.filter((r) => r.kind === 'atlas');
       const fontActive = active.filter((r) => r.kind === 'font');
@@ -341,21 +396,12 @@
           chars.push(ch);
         }
       }
-      // 行帖预览时按输入文字的先后顺序展示「正在下载」的字
-      if (chars.length && state.text.trim()) {
-        const textChars = Array.from(state.text);
-        chars.sort((a, b) => {
-          const ia = textChars.indexOf(a);
-          const ib = textChars.indexOf(b);
-          if (ia === -1 && ib === -1) return 0;
-          if (ia === -1) return 1;
-          if (ib === -1) return -1;
-          return ia - ib;
-        });
-      }
+      const orderedChars = orderCharsForText(chars);
       let action;
-      if (chars.length) {
-        const shown = chars.slice(0, 8).join('、') + (chars.length > 8 ? ` 等 ${chars.length} 字` : '');
+      if (orderedChars.length) {
+        const shown =
+          orderedChars.slice(0, 8).join('、') +
+          (orderedChars.length > 8 ? ` 等 ${orderedChars.length} 字` : '');
         const where =
           atlasActive.length === 1 ? `（${atlasActive[0].label}）` : `（行楷 ${atlasActive.length} 页图集）`;
         action = `正在下载：${shown}${where}…`;
@@ -381,7 +427,9 @@
       });
       hint = `加载失败：${names.join('；')}${failed.length > 2 ? ` 等 ${failed.length} 项` : ''}（已加载 ${formatMB(loaded)} / ${formatMB(total)}），可点右侧重试`;
     } else {
-      hint = `按需加载 · 本机已加载 ${formatMB(loaded)} / ${formatMB(total)}`;
+      hint = cacheUsable
+        ? `按需加载 · 本机已加载 ${formatMB(loaded)} / ${formatMB(total)}`
+        : `按需加载 · 当前环境不支持本机缓存（已加载 ${formatMB(loaded)} / ${formatMB(total)}）`;
     }
     loaderHint.textContent = hint;
 
@@ -878,7 +926,7 @@
               await fetchAssetBytes(res);
             }
           } else {
-            await ensureAtlasUrl(res.fontId, res.pageIndex);
+            await ensureAtlasUrl(res.fontId, res.pageIndex, atlasPageChars(res.fontId, res.pageIndex));
           }
         } catch (err) {
           console.warn('缓存资源失败', res.key, err);
@@ -891,6 +939,35 @@
       cachingAll = false;
       updateLoaderUI();
       renderAll(false);
+    }
+  }
+
+  // 默认自动把全部字库缓存到本机：页面空闲后开始，已缓存的部分不会重复下载
+  let autoCacheScheduled = false;
+
+  function scheduleAutoCache() {
+    if (autoCacheScheduled) return;
+    autoCacheScheduled = true;
+    if (!cacheUsable) return;
+    const start = () => {
+      if (!cacheUsable || cachingAll) return;
+      let allDone = true;
+      for (const res of RESOURCE_STATE.values()) {
+        if (res.status !== 'cached' && res.status !== 'done') {
+          allDone = false;
+          break;
+        }
+      }
+      if (allDone) {
+        updateLoaderUI();
+        return;
+      }
+      cacheAllResources();
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(start, { timeout: 900 });
+    } else {
+      setTimeout(start, 300);
     }
   }
 
@@ -1936,7 +2013,7 @@
     autoGrow();
     updateInputMeta();
     updateLoaderUI();
-    initCache();
+    initCache().then(scheduleAutoCache);
     renderStageIdle();
     setupStageObserver();
   }
