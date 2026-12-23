@@ -291,17 +291,24 @@
     let loaded = 0;
     let allDone = true;
     let hasError = false;
+    let hasCacheGap = false;
     const active = [];
+    const failed = [];
     for (const res of RESOURCE_STATE.values()) {
       const full = res.bytes || res.loaded || 0;
       loaded += Math.min(res.loaded || 0, full);
       if (res.status !== 'cached' && res.status !== 'done') allDone = false;
       if (res.status === 'loading') active.push(res);
-      if (res.status === 'error') hasError = true;
+      if (res.status === 'error') {
+        hasError = true;
+        failed.push(res);
+      }
+      if (res.cacheError) hasCacheGap = true;
     }
     const total = TOTAL_BYTES || loaded || 1;
     const pct = allDone ? 100 : Math.max(0, Math.min(99, Math.floor((loaded / total) * 100)));
     const pctText = pct + '%';
+    const allCached = allDone && cacheUsable && !hasCacheGap;
     loaderFill.style.width = pct + '%';
     loaderBar.setAttribute('aria-valuenow', String(pct));
     loaderPercent.textContent = pctText;
@@ -315,8 +322,10 @@
 
     let hint;
     if (allDone) {
-      hint = cacheUsable
+      hint = allCached
         ? '全部字库已缓存到本机，下次打开可直接使用'
+        : cacheUsable
+        ? '全部字库已加载完成，本次可正常使用（部分资源未能写入本机缓存）'
         : '全部字形已加载完成（当前环境不支持本机缓存）';
     } else if (cachingAll) {
       hint = `正在缓存全部字库… 已加载 ${formatMB(loaded)} / ${formatMB(total)}`;
@@ -363,7 +372,14 @@
       }
       hint = `${action} 已加载 ${formatMB(loaded)} / ${formatMB(total)}`;
     } else if (hasError) {
-      hint = `部分资源加载失败（已加载 ${formatMB(loaded)} / ${formatMB(total)}），可点右侧重试`;
+      const names = failed.slice(0, 2).map((res) => {
+        let name = res.label;
+        if (res.kind === 'atlas' && res.chars && res.chars.length) {
+          name = `${res.chars.slice(0, 4).join('、')}${res.chars.length > 4 ? ' 等' : ''}（${res.label}）`;
+        }
+        return res.error ? `${name}：${res.error}` : name;
+      });
+      hint = `加载失败：${names.join('；')}${failed.length > 2 ? ` 等 ${failed.length} 项` : ''}（已加载 ${formatMB(loaded)} / ${formatMB(total)}），可点右侧重试`;
     } else {
       hint = `按需加载 · 本机已加载 ${formatMB(loaded)} / ${formatMB(total)}`;
     }
@@ -372,7 +388,7 @@
     if (cacheAllBtn) {
       if (allDone) {
         cacheAllBtn.disabled = true;
-        cacheAllBtn.textContent = cacheUsable ? '已全部缓存 ✓' : '已全部加载 ✓';
+        cacheAllBtn.textContent = allCached ? '已全部缓存 ✓' : '已全部加载 ✓';
       } else if (cachingAll) {
         cacheAllBtn.disabled = true;
         cacheAllBtn.textContent = '正在缓存…';
@@ -396,13 +412,39 @@
     cacheUsable = true;
     try {
       const requests = await cache.keys();
-      const paths = new Set(requests.map((req) => new URL(req.url).pathname));
-      for (const res of RESOURCE_STATE.values()) {
-        if (paths.has(new URL(assetHref(res.url)).pathname)) {
-          res.status = 'cached';
-          res.loaded = res.bytes;
-          res.fromCache = true;
+      const cached = new Map(); // pathname -> { req, size }
+      for (const req of requests) {
+        const hit = await cache.match(req);
+        let size = null;
+        if (hit) {
+          const header = Number(hit.headers.get('content-length'));
+          if (Number.isFinite(header) && header > 0) {
+            size = header;
+          } else {
+            try {
+              size = (await hit.clone().arrayBuffer()).byteLength;
+            } catch (err) {
+              size = null;
+            }
+          }
         }
+        cached.set(new URL(req.url).pathname, { req, size });
+      }
+      for (const res of RESOURCE_STATE.values()) {
+        const entry = cached.get(new URL(assetHref(res.url)).pathname);
+        if (!entry) continue;
+        // 缓存条目损坏或大小对不上时丢弃，避免一直拿着坏缓存当“已加载”
+        if (res.bytes && entry.size !== null && entry.size !== res.bytes) {
+          try {
+            await cache.delete(entry.req);
+          } catch (err) {
+            // 忽略删除失败，后面会重新下载并覆盖
+          }
+          continue;
+        }
+        res.status = 'cached';
+        res.loaded = res.bytes || entry.size || 0;
+        res.fromCache = true;
       }
       const keys = await caches.keys();
       await Promise.all(
@@ -418,6 +460,14 @@
     updateLoaderUI();
   }
 
+  function describeFetchError(err) {
+    if (!err) return '下载失败';
+    if (err.httpStatus) return `HTTP ${err.httpStatus}`;
+    const msg = String(err.message || err);
+    if (/Failed to fetch|NetworkError|Load failed|network/i.test(msg)) return '网络请求失败';
+    return msg;
+  }
+
   async function fetchAssetBytes(res) {
     const st = RESOURCE_STATE.get(res.key);
     if (!st) throw new Error(`未知资源 ${res.key}`);
@@ -425,6 +475,8 @@
 
     st.status = 'loading';
     st.loaded = 0;
+    st.error = null;
+    st.cacheError = false;
     updateLoaderUI();
     st.promise = (async () => {
       const href = assetHref(res.url);
@@ -433,16 +485,45 @@
         const hit = await cache.match(href);
         if (hit) {
           const buf = await hit.arrayBuffer();
-          st.status = 'cached';
-          st.loaded = res.bytes || buf.byteLength;
-          st.fromCache = true;
-          updateLoaderUI();
-          return buf;
+          // 缓存里若是坏条目（大小对不上）就删掉重下
+          if (res.bytes && buf.byteLength !== res.bytes) {
+            try {
+              await cache.delete(href);
+            } catch (err) {
+              // 删除失败就直接走网络覆盖
+            }
+          } else {
+            st.status = 'cached';
+            st.loaded = res.bytes || buf.byteLength;
+            st.fromCache = true;
+            updateLoaderUI();
+            return buf;
+          }
         }
       }
 
-      const resp = await fetch(href);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      // 网络偶发失败自动重试一次，重试时加查询参数绕过可能被缓存的错误响应
+      let resp = null;
+      let lastErr = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const target =
+            attempt === 0 ? href : `${href}${href.includes('?') ? '&' : '?'}retry=${Date.now()}`;
+          const response = await fetch(target, { cache: 'no-store' });
+          if (!response.ok) {
+            const httpErr = new Error(`HTTP ${response.status}`);
+            httpErr.httpStatus = response.status;
+            throw httpErr;
+          }
+          resp = response;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 300));
+        }
+      }
+      if (!resp) throw lastErr || new Error('网络请求失败');
+
       let buffer;
       if (resp.body && resp.body.getReader) {
         const reader = resp.body.getReader();
@@ -495,9 +576,20 @@
       st.status = 'error';
       st.promise = null;
       st.loaded = 0;
+      st.error = describeFetchError(err);
       updateLoaderUI();
       throw err;
     }
+  }
+
+  function loadAtlasDirect(res) {
+    return new Promise((resolve, reject) => {
+      const url = assetHref(res.url);
+      const img = new Image();
+      img.onload = () => resolve(url);
+      img.onerror = () => reject(new Error('图集图片无法加载'));
+      img.src = url;
+    });
   }
 
   function ensureAtlasUrl(fontId, pageIndex, chars = []) {
@@ -522,37 +614,63 @@
 
     let promise;
     if (CACHE_API) {
-      promise = fetchAssetBytes(res).then((buffer) => {
-        const blob = new Blob([buffer], { type: 'image/webp' });
-        const url = URL.createObjectURL(blob);
-        atlasObjectUrls.set(key, url);
-        return url;
-      });
+      promise = fetchAssetBytes(res)
+        .then((buffer) => {
+          const blob = new Blob([buffer], { type: 'image/webp' });
+          const url = URL.createObjectURL(blob);
+          atlasObjectUrls.set(key, url);
+          return url;
+        })
+        .catch((err) => {
+          // 有些网络/浏览器会拦截 fetch 或 Cache 写入，但 <img> 仍能正常显示
+          console.warn('图集按字节加载失败，尝试直连图片地址', res.key, err);
+          return loadAtlasDirect(res)
+            .then((url) => {
+              if (st) {
+                st.status = 'done';
+                st.loaded = res.bytes || st.loaded;
+                st.promise = null;
+                st.error = null;
+                st.cacheError = true;
+                updateLoaderUI();
+              }
+              atlasObjectUrls.set(key, url);
+              return url;
+            })
+            .catch((directErr) => {
+              if (st) {
+                st.status = 'error';
+                st.loaded = 0;
+                st.promise = null;
+                st.error = '图集下载失败（网络请求与直连均失败）';
+                updateLoaderUI();
+              }
+              throw directErr;
+            });
+        });
     } else {
       // file:// 等不支持 Cache Storage 的环境：用 Image 预加载原始文件，直接作为背景地址
       if (!st.promise) {
         st.status = 'loading';
         st.loaded = 0;
+        st.error = null;
         updateLoaderUI();
-        st.promise = new Promise((resolve, reject) => {
-          const img = new Image();
-          img.onload = () => {
+        st.promise = loadAtlasDirect(res)
+          .then((url) => {
             st.status = 'done';
             st.loaded = res.bytes;
             updateLoaderUI();
-            const url = assetHref(res.url);
             atlasObjectUrls.set(key, url);
-            resolve(url);
-          };
-          img.onerror = () => {
+            return url;
+          })
+          .catch((err) => {
             st.status = 'error';
             st.loaded = 0;
             st.promise = null;
+            st.error = '图集图片无法加载';
             updateLoaderUI();
-            reject(new Error('图集加载失败'));
-          };
-          img.src = assetHref(res.url);
-        });
+            throw err;
+          });
       }
       promise = st.promise;
     }
@@ -561,37 +679,140 @@
     return promise;
   }
 
+  function fontFormatCSS(font) {
+    return font.format === 'woff2'
+      ? 'woff2'
+      : font.format === 'otf'
+      ? 'opentype'
+      : font.format === 'ttf'
+      ? 'truetype'
+      : 'woff';
+  }
+
+  function injectFontFaceStyle(font, src) {
+    const styleId = `fontface-${font.id}`;
+    let style = document.getElementById(styleId);
+    if (!style) {
+      style = document.createElement('style');
+      style.id = styleId;
+      document.head.appendChild(style);
+    }
+    style.textContent = `@font-face{font-family:"${font.cssFamily}";src:${src};font-display:block;}`;
+  }
+
+  // 直连字体地址：不经过 fetch/ArrayBuffer，兼容 file:// 与部分内置浏览器
+  async function loadFontDirect(font) {
+    const url = assetHref(font.file);
+    const format = fontFormatCSS(font);
+    if (typeof FontFace === 'function') {
+      try {
+        const face = new FontFace(font.cssFamily, `url("${url}") format("${format}")`);
+        await face.load();
+        document.fonts.add(face);
+        return;
+      } catch (err) {
+        // 某些浏览器不支持用 URL 构造 FontFace，继续尝试 CSS @font-face
+      }
+    }
+    injectFontFaceStyle(font, `url("${url}") format("${format}")`);
+    await document.fonts.load(`1em "${font.cssFamily}"`, '永和九年');
+  }
+
+  // 用已下载/缓存的字节注册字体：依次尝试 ArrayBuffer → Blob URL → CSS @font-face
+  async function loadFontFromBuffer(font, buffer) {
+    const errors = [];
+    if (typeof FontFace === 'function') {
+      try {
+        const face = new FontFace(font.cssFamily, buffer);
+        await face.load();
+        document.fonts.add(face);
+        return;
+      } catch (err) {
+        errors.push(err);
+      }
+    }
+    let blobUrl = null;
+    try {
+      blobUrl = URL.createObjectURL(
+        new Blob([buffer], { type: font.format === 'woff2' ? 'font/woff2' : 'application/octet-stream' })
+      );
+      if (typeof FontFace === 'function') {
+        try {
+          const face = new FontFace(font.cssFamily, `url("${blobUrl}")`);
+          await face.load();
+          document.fonts.add(face);
+          return;
+        } catch (err) {
+          errors.push(err);
+        }
+      }
+      // 部分内置浏览器不支持 FontFace(ArrayBuffer)，但支持 @font-face；保留 blob URL 不 revoke
+      injectFontFaceStyle(font, `url("${blobUrl}") format("${fontFormatCSS(font)}")`);
+      await document.fonts.load(`1em "${font.cssFamily}"`, '永和九年');
+      return;
+    } catch (err) {
+      errors.push(err);
+    }
+    throw new Error(errors.map((e) => e.message || String(e)).join('；') || '字体解析失败');
+  }
+
   async function loadVectorFont(font) {
     const res = RESOURCE_BY_KEY.get(`font:${font.id}`);
     if (!res) throw new Error(`缺少字体资源描述 ${font.id}`);
+    const st = RESOURCE_STATE.get(res.key);
     if (CACHE_API) {
-      const buffer = await fetchAssetBytes(res);
-      const face = new FontFace(font.cssFamily, buffer);
-      await face.load();
-      document.fonts.add(face);
+      let buffer = null;
+      try {
+        buffer = await fetchAssetBytes(res);
+      } catch (err) {
+        console.warn(`字体 ${font.id} 下载失败，尝试直连字体地址`, err);
+      }
+      if (buffer) {
+        try {
+          await loadFontFromBuffer(font, buffer);
+          return;
+        } catch (parseErr) {
+          console.warn(`字体 ${font.id} 字节解析失败，尝试直连字体地址`, parseErr);
+          try {
+            await loadFontDirect(font);
+            return;
+          } catch (directErr) {
+            if (st) {
+              st.status = 'error';
+              st.error = '字体无法在当前浏览器解析，请更新浏览器或继续使用系统楷体';
+              updateLoaderUI();
+            }
+            throw directErr;
+          }
+        }
+      }
+      try {
+        await loadFontDirect(font);
+      } catch (directErr) {
+        if (st) {
+          st.status = 'error';
+          st.loaded = 0;
+          st.promise = null;
+          st.error = '字体下载失败，请检查网络或浏览器是否拦截字体文件';
+          updateLoaderUI();
+        }
+        throw directErr;
+      }
+      if (st) {
+        st.status = 'done';
+        st.loaded = res.bytes || st.loaded;
+        st.promise = null;
+        st.error = null;
+        st.cacheError = true;
+        updateLoaderUI();
+      }
       return;
     }
-    // file:// 模式：@font-face + document.fonts.load 直接读取本地字体
-    const styleId = `fontface-${font.id}`;
-    if (!document.getElementById(styleId)) {
-      const format =
-        font.format === 'woff2'
-          ? 'woff2'
-          : font.format === 'otf'
-          ? 'opentype'
-          : font.format === 'ttf'
-          ? 'truetype'
-          : 'woff';
-      const style = document.createElement('style');
-      style.id = styleId;
-      style.textContent = `@font-face{font-family:"${font.cssFamily}";src:url("${font.file}") format("${format}");font-display:block;}`;
-      document.head.appendChild(style);
-    }
-    await document.fonts.load(`1em "${font.cssFamily}"`, '永和九年');
-    const st = RESOURCE_STATE.get(res.key);
+    await loadFontDirect(font);
     if (st) {
       st.status = 'done';
       st.loaded = res.bytes;
+      st.error = null;
       updateLoaderUI();
     }
   }
@@ -601,10 +822,12 @@
     font._promise = loadVectorFont(font)
       .then(() => {
         font._ready = true;
+        font._error = null;
       })
       .catch((err) => {
         console.warn(`字体 ${font.id} 加载失败，将使用系统楷体回退`, err);
         font._failed = true;
+        font._error = err && err.message ? err.message : String(err);
       })
       .finally(() => {
         font._promise = null;
@@ -616,9 +839,14 @@
     if (cachingAll) return;
     cachingAll = true;
     updateLoaderUI();
-    const queue = Array.from(RESOURCE_STATE.values()).filter(
-      (res) => res.status !== 'cached' && res.status !== 'done'
-    );
+    const queue = Array.from(RESOURCE_STATE.values()).filter((res) => {
+      if (res.status === 'error') return true;
+      if (res.kind === 'font') {
+        const font = FONTS.find((f) => f.id === res.fontId);
+        if (font && !font._ready) return true;
+      }
+      return res.status !== 'cached' && res.status !== 'done';
+    });
     const worker = async () => {
       while (queue.length) {
         const res = queue.shift();
@@ -636,11 +864,13 @@
             if (font) {
               if (!font._ready) {
                 font._failed = false;
+                font._error = null;
                 try {
                   await loadVectorFont(font);
                   font._ready = true;
                 } catch (err) {
                   font._failed = true;
+                  font._error = err && err.message ? err.message : String(err);
                   console.warn('缓存字体失败', err);
                 }
               }
@@ -1077,7 +1307,7 @@
     const kindLabel = font.kind === 'font' ? '矢量字库' : '扫描字形';
     const kindChip = font.kind === 'font' ? '矢量字体 · 可任意放大' : '字形图集 · 按需加载';
     const fallbackChip = font._failed
-      ? '<span class="meta-chip is-partial">字体加载失败 · 已用系统楷体代替</span>'
+      ? `<span class="meta-chip is-partial" title="${esc(font._error || '请检查网络后点击上方重试')}">字体加载失败 · 已用系统楷体代替</span>`
       : '';
     let missingHtml = '';
     if (missing.length) {
