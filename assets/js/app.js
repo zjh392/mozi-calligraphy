@@ -22,7 +22,10 @@
     index,
     bit: 1 << index,
   }));
-  const FONT_BY_ID = new Map(FONTS.map((f) => [f.id, f]));
+  const ALL_WRITER_IDS = new Set(
+    DATA.writers.map((w) => w.id).filter((id) => FONTS.some((f) => f.writerId === id))
+  );
+  const ALL_FONT_IDS = new Set(FONTS.map((f) => f.id));
   const ATLAS_FONTS = FONTS.filter((f) => f.kind === 'atlas');
   const KAI_FONT = FONTS.find((f) => f.styleKey === 'kai') || null;
   const XING_FONT = FONTS.find((f) => f.id === 'tyz-xing') || FONTS.find((f) => f.styleKey === 'xing') || null;
@@ -92,8 +95,8 @@
 
   const state = {
     text: '',
-    writerId: 'all',
-    fontId: 'all',
+    writers: new Set(ALL_WRITER_IDS),
+    fonts: new Set(ALL_FONT_IDS),
     stroke: 'all',
     mode: 'browse',
     previewSize: window.innerWidth < 760 ? 62 : 88,
@@ -267,46 +270,103 @@
   /* ------------------------------------------------------------------------
      筛选器
      ------------------------------------------------------------------------ */
-  const DEFAULT_FILTERS = { writerId: 'all', fontId: 'all', stroke: 'all' };
-
-  function activeFonts() {
-    return FONTS.filter(
-      (f) =>
-        (state.writerId === 'all' || f.writerId === state.writerId) &&
-        (state.fontId === 'all' || f.id === state.fontId)
-    );
+  // 作家、字体均为多选：state.writers / state.fonts 保存当前选中的 id
+  function scopedFonts() {
+    return FONTS.filter((f) => state.writers.has(f.writerId));
   }
 
-  function fontsForCurrentWriter() {
-    return FONTS.filter((f) => state.writerId === 'all' || f.writerId === state.writerId);
+  function activeFonts() {
+    return FONTS.filter((f) => state.writers.has(f.writerId) && state.fonts.has(f.id));
+  }
+
+  function allWritersSelected() {
+    return state.writers.size === ALL_WRITER_IDS.size;
+  }
+
+  function allScopedFontsSelected() {
+    const scoped = scopedFonts();
+    return scoped.length > 0 && scoped.every((f) => state.fonts.has(f.id));
+  }
+
+  // 作家范围变化后，移除不属于当前作家的已选字体；若被清空则回到「该范围全部字体」
+  function pruneFontsToScope() {
+    const scopedIds = new Set(scopedFonts().map((f) => f.id));
+    for (const id of Array.from(state.fonts)) {
+      if (!scopedIds.has(id)) state.fonts.delete(id);
+    }
+    if (!state.fonts.size) state.fonts = new Set(scopedIds);
+  }
+
+  function toggleWriter(id) {
+    // 若切换前字体是该作家范围内的「全部字体」，切换后继续自动跟随新范围的全选
+    const followedAllFonts = allScopedFontsSelected();
+    if (id === 'all') {
+      state.writers = new Set(ALL_WRITER_IDS);
+    } else {
+      if (!ALL_WRITER_IDS.has(id)) return;
+      if (allWritersSelected()) {
+        // 从全选状态点某一作家：只看这一位
+        state.writers = new Set([id]);
+      } else if (state.writers.has(id)) {
+        state.writers.delete(id);
+        if (!state.writers.size) state.writers = new Set(ALL_WRITER_IDS);
+      } else {
+        state.writers.add(id);
+      }
+    }
+    if (followedAllFonts) {
+      state.fonts = new Set(scopedFonts().map((f) => f.id));
+    } else {
+      pruneFontsToScope();
+    }
+  }
+
+  function toggleFont(id) {
+    const scoped = scopedFonts();
+    const scopedIds = new Set(scoped.map((f) => f.id));
+    if (id === 'all') {
+      state.fonts = new Set(scopedIds);
+      return;
+    }
+    if (!scopedIds.has(id)) return;
+    if (allScopedFontsSelected()) {
+      // 从全选状态点某一字体：只看这一种，再点其他字体可叠加
+      state.fonts = new Set([id]);
+      return;
+    }
+    if (state.fonts.has(id)) {
+      state.fonts.delete(id);
+      if (!state.fonts.size) state.fonts = new Set(scopedIds);
+    } else {
+      state.fonts.add(id);
+      if (allScopedFontsSelected()) state.fonts = new Set(scopedIds);
+    }
   }
 
   function renderFilterBar() {
-    // 作家
+    // 作家（多选）
     const writerButtons = [
-      `<button class="chip" type="button" data-writer="all" aria-pressed="${state.writerId === 'all'}">全部作家<span class="chip-count">${FONTS.length} 体</span></button>`,
+      `<button class="chip" type="button" data-writer="all" aria-pressed="${allWritersSelected()}">全部作家<span class="chip-count">${FONTS.length} 体</span></button>`,
     ];
     for (const writer of DATA.writers) {
       const count = FONTS.filter((f) => f.writerId === writer.id).length;
       if (!count) continue;
       writerButtons.push(
-        `<button class="chip" type="button" data-writer="${esc(writer.id)}" aria-pressed="${state.writerId === writer.id}">${esc(writer.name)}<span class="chip-count">${count} 体</span></button>`
+        `<button class="chip" type="button" data-writer="${esc(writer.id)}" aria-pressed="${state.writers.has(writer.id)}">${esc(writer.name)}<span class="chip-count">${count} 体</span></button>`
       );
     }
     writerChips.innerHTML = writerButtons.join('');
 
-    // 字体（受作家筛选影响）
-    const scoped = fontsForCurrentWriter();
-    if (state.fontId !== 'all') {
-      const selected = FONT_BY_ID.get(state.fontId);
-      if (!selected || !scoped.some((f) => f.id === selected.id)) state.fontId = 'all';
-    }
+    // 字体（多选，范围随所选作家收窄）
+    const scoped = scopedFonts();
+    pruneFontsToScope();
+    const allFonts = allScopedFontsSelected();
     const fontButtons = [
-      `<button class="chip" type="button" data-font="all" aria-pressed="${state.fontId === 'all'}">全部字体<span class="chip-count">${formatNumber(unionCount(scoped))} 字</span></button>`,
+      `<button class="chip" type="button" data-font="all" aria-pressed="${allFonts}">全部字体<span class="chip-count">${formatNumber(unionCount(scoped))} 字</span></button>`,
     ];
     for (const font of scoped) {
       fontButtons.push(
-        `<button class="chip" type="button" data-font="${esc(font.id)}" aria-pressed="${state.fontId === font.id}"><span class="font-mark style-${esc(badgeKey(font.styleKey))}" aria-hidden="true">${esc(styleMark(font.style, font.styleKey))}</span>${esc(font.style)}<span class="chip-count">${formatNumber(font.count)} 字</span></button>`
+        `<button class="chip" type="button" data-font="${esc(font.id)}" aria-pressed="${state.fonts.has(font.id)}"><span class="font-mark style-${esc(badgeKey(font.styleKey))}" aria-hidden="true">${esc(styleMark(font.style, font.styleKey))}</span>${esc(font.style)}<span class="chip-count">${formatNumber(font.count)} 字</span></button>`
       );
     }
     fontChips.innerHTML = fontButtons.join('');
@@ -317,15 +377,15 @@
       ? `当前字库：<strong>${esc(names)}</strong> · 共 <strong>${formatNumber(unionCount(active))}</strong> 字`
       : '当前筛选下没有可用字体';
 
-    const dirty = state.writerId !== 'all' || state.fontId !== 'all' || state.stroke !== 'all';
+    const dirty = !allWritersSelected() || !allScopedFontsSelected() || state.stroke !== 'all';
     resetFiltersBtn.hidden = !dirty;
   }
 
-  function resetFilters(keepText = true) {
-    state.writerId = DEFAULT_FILTERS.writerId;
-    state.fontId = DEFAULT_FILTERS.fontId;
-    state.stroke = DEFAULT_FILTERS.stroke;
-    renderAll(true, { keepScroll: keepText });
+  function resetFilters() {
+    state.writers = new Set(ALL_WRITER_IDS);
+    state.fonts = new Set(ALL_FONT_IDS);
+    state.stroke = 'all';
+    renderAll(true);
   }
 
   /* ------------------------------------------------------------------------
@@ -995,24 +1055,14 @@
     writerChips.addEventListener('click', (event) => {
       const btn = event.target.closest('[data-writer]');
       if (!btn) return;
-      const next = btn.dataset.writer;
-      if (next === state.writerId) return;
-      state.writerId = next;
-      if (state.fontId !== 'all') {
-        const selected = FONT_BY_ID.get(state.fontId);
-        if (!selected || (next !== 'all' && selected.writerId !== next)) {
-          state.fontId = 'all';
-        }
-      }
+      toggleWriter(btn.dataset.writer);
       renderAll(true);
     });
 
     fontChips.addEventListener('click', (event) => {
       const btn = event.target.closest('[data-font]');
       if (!btn) return;
-      const next = btn.dataset.font;
-      if (next === state.fontId) return;
-      state.fontId = next;
+      toggleFont(btn.dataset.font);
       renderAll(true);
     });
 
