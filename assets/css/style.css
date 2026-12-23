@@ -19,6 +19,8 @@
   --red-soft: rgba(176, 58, 42, 0.08);
   --jade: #3f6258;
   --jade-soft: rgba(63, 98, 88, 0.1);
+  --indigo: #3d5a80;
+  --indigo-soft: rgba(61, 90, 128, 0.1);
   --serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif;
   --sans: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Hiragino Sans GB", sans-serif;
   --kai: "MoZiFont-tyz-kai", "Kaiti SC", "STKaiti", "KaiTi", var(--serif);
@@ -650,21 +652,30 @@ svg {
 }
 
 .font-mark {
-  display: inline-grid;
-  place-items: center;
-  width: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  min-width: 18px;
   height: 18px;
+  padding: 0 3px;
   border-radius: 4px;
   background: var(--ink);
   color: #fbf4e6;
   font-family: var(--serif);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   line-height: 1;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
 }
 
 .font-mark.style-xing {
   background: var(--jade);
+}
+
+.font-mark.style-xingkai {
+  background: var(--indigo);
 }
 
 .font-mark.style-cao,
@@ -849,10 +860,13 @@ svg {
 
 .font-seal {
   flex: none;
-  display: grid;
-  place-items: center;
-  width: 33px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  min-width: 33px;
   height: 33px;
+  padding: 0 5px;
   border-radius: 5px;
   background: var(--ink);
   color: #fbf4e6;
@@ -860,10 +874,21 @@ svg {
   font-size: 19px;
   font-weight: 700;
   line-height: 1;
+  white-space: nowrap;
+}
+
+.font-seal.mark-wide {
+  padding: 0 7px;
+  font-size: 15.5px;
+  letter-spacing: -0.03em;
 }
 
 .font-seal.style-xing {
   background: var(--jade);
+}
+
+.font-seal.style-xingkai {
+  background: var(--indigo);
 }
 
 .font-seal.style-cao,
@@ -973,7 +998,7 @@ svg {
 
 .glyph-atlas {
   background-repeat: no-repeat;
-  background-size: 1000% 1000%;
+  background-size: var(--bw, 1000%) var(--bh, 1000%);
   background-position: var(--bx, 0%) var(--by, 0%);
   user-select: none;
   -webkit-user-select: none;
@@ -1104,16 +1129,27 @@ svg {
 }
 
 .badge {
-  display: inline-grid;
-  place-items: center;
-  width: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  min-width: 18px;
   height: 18px;
+  padding: 0 3px;
   border-radius: 4px;
   font-family: var(--serif);
-  font-size: 11px;
+  font-size: 10.5px;
   font-style: normal;
   font-weight: 700;
   line-height: 1;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+
+.badge-wide {
+  padding: 0 5px;
+  font-size: 10px;
+  letter-spacing: -0.02em;
 }
 
 .badge-kai {
@@ -1123,6 +1159,11 @@ svg {
 
 .badge-xing {
   background: #47675d;
+  color: #f4f1e8;
+}
+
+.badge-xingkai {
+  background: var(--indigo);
   color: #f4f1e8;
 }
 
@@ -1286,10 +1327,16 @@ svg {
 }
 
 .card-badges .badge {
-  width: 17px;
+  width: auto;
+  min-width: 17px;
   height: 17px;
-  font-size: 10.5px;
+  padding: 0 3px;
+  font-size: 9.5px;
   border-radius: 3.5px;
+}
+
+.card-badges .badge-wide {
+  padding: 0 4px;
 }
 
 .card-stroke {
@@ -1328,7 +1375,7 @@ svg {
 
 .card-glyph.is-atlas {
   background-repeat: no-repeat;
-  background-size: 1000% 1000%;
+  background-size: var(--bw, 1000%) var(--bh, 1000%);
   background-position: var(--bx, 0%) var(--by, 0%);
 }
 
@@ -1481,7 +1528,7 @@ svg {
 
 .about-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
   margin-top: 26px;
 }
@@ -1527,7 +1574,8 @@ svg {
   color: var(--ink-2);
   font-family: "Cascadia Code", Consolas, "SFMono-Regular", Menlo, monospace;
   font-size: 12px;
-  word-break: break-all;
+  word-break: normal;
+  overflow-wrap: anywhere;
 }
 
 .about-facts {
@@ -1807,7 +1855,7 @@ svg {
 
 .style-glyph.is-atlas {
   background-repeat: no-repeat;
-  background-size: 1000% 1000%;
+  background-size: var(--bw, 1000%) var(--bh, 1000%);
   background-position: var(--bx, 0%) var(--by, 0%);
 }
 
@@ -1923,10 +1971,6 @@ svg {
 
   .about-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .about-card:last-child {
-    grid-column: 1 / -1;
   }
 }
 
@@ -2207,8 +2251,24 @@ svg {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
+  .hero-stats {
+    gap: 10px 0;
+  }
+
   .hero-stats > div {
-    padding: 0 14px;
+    padding: 0 10px;
+  }
+
+  .hero-stats dt {
+    letter-spacing: 0.04em;
+  }
+
+  .hero-stats dd {
+    font-size: 19px;
+  }
+
+  .hero-stats dd small {
+    font-size: 11px;
   }
 
   .samples-label {

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>墨字帖 · 田英章书法字库</title>
-  <meta name="description" content="输入文字，查看田英章楷书、行书字形；或留空按笔画浏览全部汉字。支持按作家与字体筛选。">
+  <title>墨字帖 · 楷书 · 行书 · 行楷书法字库</title>
+  <meta name="description" content="输入文字，查看田英章楷书、行书与荆霄鹏行楷字形；或留空按笔画浏览 6,876 个汉字。支持按作家与字体筛选。">
   <meta name="theme-color" content="#f3eee3">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/css/style.css">
@@ -18,7 +18,7 @@
         <span class="brand-seal" aria-hidden="true">墨</span>
         <span class="brand-text">
           <strong>墨字帖</strong>
-          <small>田英章书法字库</small>
+          <small>名家书法字库 · 输入即见</small>
         </span>
       </a>
       <nav class="header-nav" aria-label="页面导航">
@@ -37,9 +37,9 @@
     <section class="hero" aria-labelledby="heroTitle">
       <div class="hero-inner">
         <div class="hero-copy">
-          <p class="eyebrow"><span class="eyebrow-line" aria-hidden="true"></span>田英章 · 楷书与行书</p>
+          <p class="eyebrow"><span class="eyebrow-line" aria-hidden="true"></span>田英章 · 荆霄鹏 · 三种书体</p>
           <h1 id="heroTitle">把字帖，变成<br><em>随手可查</em>的字库。</h1>
-          <p class="hero-lead">输入一段文字，看它在纸上落笔的模样；<br class="br-wide">或者留空，按笔画翻遍字库里的每一个字。</p>
+          <p class="hero-lead">输入一段文字，看它在楷书、行书、行楷里的落笔模样；<br class="br-wide">或者留空，按笔画翻遍字库里的每一个字。</p>
           <dl class="hero-stats" aria-label="字库统计">
             <div>
               <dt>收录字体</dt>
@@ -50,8 +50,8 @@
               <dd><span id="statChars">6,425</span><small>字</small></dd>
             </div>
             <div>
-              <dt>楷书 / 行书</dt>
-              <dd><span id="statKai">6,412</span><small> / </small><span id="statXing">986</span></dd>
+              <dt>楷书 / 行书 / 行楷</dt>
+              <dd><span id="statKai">6,412</span><small> / </small><span id="statXing">986</span><small> / </small><span id="statXingkai">6,500</span></dd>
             </div>
           </dl>
         </div>
@@ -134,14 +134,24 @@
         </article>
         <article class="about-card">
           <span class="about-no">03</span>
+          <h3>行楷 · 扫描字形图集</h3>
+          <p>《通用规范汉字7000字·行楷教学版》的 50 张扫描页，覆盖一级字表 3,500 字与二级字表 3,000 字。构建脚本先校正每页倾斜，按 11×13 字格切分，再把每个字与官方字表顺序一一对齐，去底后拼成 50 张图集。</p>
+          <ul class="about-facts">
+            <li><span>收录规模</span><strong id="aboutXingkai">6,500</strong> 字（3,500 + 3,000）</li>
+            <li><span>图集</span><strong>50 张</strong> · 每页 11×13 格</li>
+            <li><span>来源</span><code>通用规范汉字7000字·行楷教学版</code></li>
+          </ul>
+        </article>
+        <article class="about-card">
+          <span class="about-no">04</span>
           <h3>继续加入其他作家</h3>
-          <p>当前文件夹里只有田英章先生的两本 PDF，所以内置了「田英章」一位作家、两种书体。界面与数据已经按多作家、多字体设计：把字体文件按「作家-字体」命名放进 <code>sources/fonts/</code>，再运行一条命令即可扩展。</p>
+          <p>目前已内置田英章（楷书、行书）与荆霄鹏（行楷）两位作家。把新的字体文件按「作家-字体」命名放进 <code>sources/fonts/</code>，运行一条命令，作家与字体筛选会自动多出新选项。</p>
           <pre class="code-block"><code>sources/fonts/王羲之-行书.ttf
 python tools/build_catalog.py</code></pre>
-          <p class="about-small">支持 .ttf / .otf / .woff / .woff2；字形统计与笔画排序会自动补齐。行书字表以扫描页实际书写为准，与常见网络版《最常用1000字》字序略有出入。</p>
+          <p class="about-small">支持 .ttf / .otf / .woff / .woff2；字形统计与笔画排序自动补齐。行书字表以扫描页实际书写为准；行楷按官方一、二级字表顺序对齐。</p>
         </article>
       </div>
-      <p class="about-copyright">字形与图集取自本地 PDF 字帖，仅供学习、研究与个人欣赏；原书著作权归作者与出版方所有。仓库不包含 PDF 原件，如相关权利人认为不妥，请联系删除。</p>
+      <p class="about-copyright">字形与图集取自田英章、荆霄鹏两位先生的 PDF 字帖与扫描页，仅供学习、研究与个人欣赏；原书著作权归作者与出版方所有。仓库不包含 PDF 原件与扫描原图，如相关权利人认为不妥，请联系删除。</p>
     </section>
   </main>
 
@@ -151,7 +161,7 @@ python tools/build_catalog.py</code></pre>
         <span class="brand-seal brand-seal-sm" aria-hidden="true">墨</span>
         <span>墨字帖 <small>· 把字帖变成随手可查的字库</small></span>
       </div>
-      <p class="footer-meta" id="footerMeta">楷书 6,412 字 · 行书 986 字 · 笔画数据来自 Unicode Unihan</p>
+      <p class="footer-meta" id="footerMeta">楷书 6,412 字 · 行书 986 字 · 行楷 6,500 字 · 共 6,876 字 · 笔画数据来自 Unicode Unihan</p>
     </div>
   </footer>
 

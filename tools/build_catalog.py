@@ -2,13 +2,19 @@
 """生成 data/catalog.js 与 data/catalog.json。
 
 内置字库：
-  * 田英章 · 楷书（assets/fonts/TianYingZhangKai.woff2，从楷书 PDF 还原）
-  * 田英章 · 行书（assets/xing/atlas-*.webp，从行书 PDF 第 22–31 页切图）
+  * 田英章 · 楷书（矢量字体，来自《田英章楷书7000常用字》PDF 内嵌字库）
+  * 田英章 · 行书（扫描图集，来自《田英章行书字帖--快写技巧》第 22–31 页）
+  * 荆霄鹏 · 行楷（扫描图集，来自《通用规范汉字7000字·行楷教学版》第 130–179 页）
 
 扩展字库：
   把字体文件放进 sources/fonts/，文件名写成「作家-字体.ttf」，
   例如「王羲之-行书.ttf」「颜真卿-楷书.otf」，然后重新运行本脚本。
   支持 .ttf / .otf / .woff / .woff2；构建时会转换为 WOFF2 并统计收字。
+
+数据格式（version 2）：
+  fonts[i]                一种字体/图集；位掩码的第 i 位表示该字体是否收录某字
+  atlases[fontId]         扫描图集：cols × rows 格，逐页 WebP，labels[格位] = 字或 null
+  entries[字] = [笔画数, 字体位掩码]
 
 笔画数据来自 Unicode Unihan 的 kTotalStrokes。若本地没有缓存，
 脚本会从 unicode.org 下载 Unihan.zip（可用 --unihan 指定本地文件）。
@@ -40,11 +46,14 @@ UNIHAN_URL = "https://www.unicode.org/Public/UCD/latest/ucd/Unihan.zip"
 KAI_FONT = ASSETS / "fonts" / "TianYingZhangKai.woff2"
 KAI_COUNT = 6412
 XING_PAGES = list(range(22, 32))
-XING_SOURCE = "田英章行书字帖--快写技巧.pdf"
 KAI_SOURCE = "田英章楷书7000常用字.pdf"
+XING_SOURCE = "田英章行书字帖--快写技巧.pdf"
+XINGKAI_SOURCE = "通用规范汉字7000字·行楷教学版（扫描页 130–179）"
+XINGKAI_MANIFEST = TOOLS / "xingkai_manifest.json"
 
 STYLE_KEYS = [
     ("楷", "kai"),
+    ("行楷", "xingkai"),
     ("行", "xing"),
     ("草", "cao"),
     ("隶", "li"),
@@ -56,7 +65,11 @@ DEFAULT_WRITERS = {
     "田英章": {
         "title": "书法家",
         "bio": "本字库收录其楷书与行书两种书体。",
-    }
+    },
+    "荆霄鹏": {
+        "title": "书法家",
+        "bio": "本字库收录其行楷《通用规范汉字7000字·教学版》，覆盖一级字表 3,500 字与二级字表 3,000 字。",
+    },
 }
 
 
@@ -133,6 +146,8 @@ def style_key(style: str) -> str:
 def writer_id(name: str) -> str:
     if name == "田英章":
         return "tian-yingzhang"
+    if name == "荆霄鹏":
+        return "jing-xiaopeng"
     return "w-" + hashlib.md5(name.encode("utf-8")).hexdigest()[:6]
 
 
@@ -151,12 +166,14 @@ def load_extra_fonts(strokes: dict[str, int]):
         return writers, fonts, coverage
 
     out_dir = ASSETS / "fonts" / "extra"
-    out_dir.mkdir(parents=True, exist_ok=True)
-
     files = sorted(
-        p for p in folder.iterdir()
+        p
+        for p in folder.iterdir()
         if p.is_file() and p.suffix.lower() in {".ttf", ".otf", ".woff", ".woff2"}
     )
+    if files:
+        out_dir.mkdir(parents=True, exist_ok=True)
+
     for path in files:
         stem = path.stem
         parts = re.split(r"[-_—]", stem, maxsplit=1)
@@ -223,10 +240,13 @@ def load_extra_fonts(strokes: dict[str, int]):
         print(f"[扩展] {writer} · {style}：{len(chars)} 字 -> {file_rel}")
 
     # 清理已不存在的扩展字体输出
-    keep = {Path(f["file"]).name for f in fonts}
-    for old in out_dir.iterdir():
-        if old.is_file() and old.name not in keep:
-            old.unlink()
+    if out_dir.exists():
+        keep = {Path(f["file"]).name for f in fonts}
+        for old in out_dir.iterdir():
+            if old.is_file() and old.name not in keep:
+                old.unlink()
+        if not any(out_dir.iterdir()):
+            out_dir.rmdir()
 
     return writers, fonts, coverage
 
@@ -237,28 +257,44 @@ def load_extra_fonts(strokes: dict[str, int]):
 def build_catalog(unihan_arg: Path | None) -> dict:
     strokes = load_strokes(unihan_arg)
 
+    # 行书：1000 格人工校对字表
     label_spec = json.loads((TOOLS / "xing_labels.json").read_text(encoding="utf-8"))
     grid = json.loads((TOOLS / "xing_grid.json").read_text(encoding="utf-8"))
     xing_labels: list[str] = label_spec["labels"]
     xing_pages: list[int] = label_spec["pages"]
     if xing_pages != XING_PAGES or len(xing_labels) != 1000:
         raise ValueError("xing_labels.json 格式应为 10 页 × 100 格")
-
     for page in xing_pages:
         f = ASSETS / "xing" / f"atlas-{page}.webp"
         if not f.exists():
             raise FileNotFoundError(f"缺少行书图集 {f}，请先运行 tools/extract_pdfs.py")
+    xing_chars = set(xing_labels)
 
+    # 行楷：50 页 × 11 × 13 格，字符格与标题/空格由提取脚本给出
+    if not XINGKAI_MANIFEST.exists():
+        raise FileNotFoundError(
+            f"缺少行楷清单 {XINGKAI_MANIFEST}，请先运行 tools/extract_xingkai.py"
+        )
+    xk = json.loads(XINGKAI_MANIFEST.read_text(encoding="utf-8"))
+    xk_labels: list[str | None] = xk["labels"]
+    xk_cols, xk_rows, xk_tile = int(xk["cols"]), int(xk["rows"]), int(xk["tile"])
+    if len(xk_labels) != len(xk["pages"]) * xk_cols * xk_rows:
+        raise ValueError("xingkai_manifest.json 的 labels 长度与页数 × 列 × 行不符")
+    for file in xk["files"]:
+        if not (ROOT / file).exists():
+            raise FileNotFoundError(f"缺少行楷图集 {file}，请先运行 tools/extract_xingkai.py")
+    xk_chars = {c for c in xk_labels if c}
+    if len(xk_chars) != 6500:
+        raise ValueError(f"行楷应有 6500 个不同汉字，实际 {len(xk_chars)}")
+
+    # 楷书：从还原出的 WOFF2 读取 cmap
     kai_chars = cmap_chars_from_font(KAI_FONT)
     if len(kai_chars) != KAI_COUNT:
         print(f"[警告] 楷书字库收字 {len(kai_chars)}，与预期 {KAI_COUNT} 不一致")
 
     writers = [
-        {
-            "id": "tian-yingzhang",
-            "name": "田英章",
-            **DEFAULT_WRITERS["田英章"],
-        }
+        {"id": "tian-yingzhang", "name": "田英章", **DEFAULT_WRITERS["田英章"]},
+        {"id": "jing-xiaopeng", "name": "荆霄鹏", **DEFAULT_WRITERS["荆霄鹏"]},
     ]
     fonts = [
         {
@@ -282,31 +318,65 @@ def build_catalog(unihan_arg: Path | None) -> dict:
             "style": "行书",
             "styleKey": "xing",
             "kind": "atlas",
-            "count": len(set(xing_labels)),
+            "count": len(xing_chars),
             "cells": len(xing_labels),
             "source": XING_SOURCE,
             "note": "扫描页《最常用1000字》逐格提取（原书第 22–31 页）",
         },
+        {
+            "id": "jxp-xingkai",
+            "writerId": "jing-xiaopeng",
+            "writer": "荆霄鹏",
+            "style": "行楷",
+            "styleKey": "xingkai",
+            "kind": "atlas",
+            "count": len(xk_chars),
+            "cells": len(xk_labels),
+            "source": XINGKAI_SOURCE,
+            "note": "《通用规范汉字7000字·行楷教学版》逐格提取：一级字表 3500 字 + 二级字表 3000 字",
+        },
     ]
+    atlases = {
+        "tyz-xing": {
+            "pages": xing_pages,
+            "files": [f"assets/xing/atlas-{p}.webp" for p in xing_pages],
+            "cols": 10,
+            "rows": 10,
+            "tile": int(grid["tile"]),
+            "labels": xing_labels,
+        },
+        "jxp-xingkai": {
+            "pages": xk["pages"],
+            "files": xk["files"],
+            "cols": xk_cols,
+            "rows": xk_rows,
+            "tile": xk_tile,
+            "labels": xk_labels,
+            "stats": xk.get("stats", {}),
+        },
+    }
+
+    coverage: dict[str, set[str]] = {
+        "tyz-kai": kai_chars,
+        "tyz-xing": xing_chars,
+        "jxp-xingkai": xk_chars,
+    }
 
     extra_writers, extra_fonts, extra_coverage = load_extra_fonts(strokes)
     existing_writer_ids = {w["id"] for w in writers}
     writers += [w for w in extra_writers if w["id"] not in existing_writer_ids]
     fonts += extra_fonts
-    coverage = {"tyz-kai": kai_chars}
-    for fid, chars in extra_coverage.items():
-        coverage[fid] = chars
+    coverage.update(extra_coverage)
 
-    # 行书：字符 -> 所有格位（重见字有多个写法）
-    xing_cells: dict[str, list[int]] = {}
-    for idx, ch in enumerate(xing_labels):
-        xing_cells.setdefault(ch, []).append(idx)
-    xing_chars = set(xing_cells)
-
-    # 字表并集
-    all_chars = set(kai_chars) | xing_chars
-    for chars in coverage.values():
+    # 字表并集；位掩码与 fonts 数组下标一一对应
+    all_chars = set(kai_chars) | xing_chars | xk_chars
+    for chars in extra_coverage.values():
         all_chars |= chars
+    char_bits: dict[str, int] = {}
+    for i, font in enumerate(fonts):
+        bit = 1 << i
+        for ch in coverage.get(font["id"], ()):
+            char_bits[ch] = char_bits.get(ch, 0) | bit
 
     entries: dict[str, list[int]] = {}
     missing_stroke: list[str] = []
@@ -315,34 +385,15 @@ def build_catalog(unihan_arg: Path | None) -> dict:
         if stroke is None:
             missing_stroke.append(ch)
             stroke = 0
-        mask = 0
-        if ch in kai_chars:
-            mask |= 1  # fonts[0] = tyz-kai
-        if ch in xing_chars:
-            mask |= 2  # fonts[1] = tyz-xing
-        if ch in extra_coverage:
-            mask |= 1 << 2  # 扩展字体从 fonts[2] 开始
-        for i, fid in enumerate(extra_coverage):
-            if ch in coverage[fid]:
-                mask |= 1 << (2 + i)
-        entries[ch] = [stroke, mask, xing_cells[ch][0] if ch in xing_cells else -1]
-
-    variants = {ch: cells for ch, cells in xing_cells.items() if len(cells) > 1}
+        entries[ch] = [stroke, char_bits.get(ch, 0)]
 
     catalog = {
-        "version": 1,
+        "version": 2,
         "generated": dt.date.today().isoformat(),
-        "xing": {
-            "pages": xing_pages,
-            "labels": xing_labels,
-            "tile": int(grid["tile"]),
-            "cols": 10,
-            "files": [f"assets/xing/atlas-{p}.webp" for p in xing_pages],
-        },
         "writers": writers,
         "fonts": fonts,
+        "atlases": atlases,
         "entries": entries,
-        "xingVariants": variants,
     }
 
     DATA.mkdir(parents=True, exist_ok=True)
@@ -353,13 +404,13 @@ def build_catalog(unihan_arg: Path | None) -> dict:
         json.dumps(catalog, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
     )
 
-    kai_count = len(kai_chars)
-    xing_count = len(xing_chars)
-    print(f"[目录] 共 {len(entries)} 个不同汉字（楷书 {kai_count} + 行书 {xing_count}）")
-    print(f"[目录] 行书重见字 {len(variants)} 个，共 {len(xing_labels)} 格")
+    print(
+        f"[目录] 共 {len(entries)} 个不同汉字（楷书 {len(kai_chars)} / 行书 {len(xing_chars)} / "
+        f"行楷 {len(xk_chars)}，含 {len(fonts)} 种字体）"
+    )
     if missing_stroke:
         print(f"[目录] 缺笔画 {len(missing_stroke)} 字：{''.join(missing_stroke[:30])}")
-    print(f"[目录] 已写出 data/catalog.js 与 data/catalog.json（{len(fonts)} 种字体）")
+    print(f"[目录] 已写出 data/catalog.js 与 data/catalog.json（version 2）")
     return catalog
 
 

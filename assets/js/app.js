@@ -24,33 +24,57 @@
   }));
   const FONT_BY_ID = new Map(FONTS.map((f) => [f.id, f]));
   const ATLAS_FONTS = FONTS.filter((f) => f.kind === 'atlas');
-  const XING_FONT = ATLAS_FONTS[0] || null;
   const KAI_FONT = FONTS.find((f) => f.styleKey === 'kai') || null;
+  const XING_FONT = FONTS.find((f) => f.id === 'tyz-xing') || FONTS.find((f) => f.styleKey === 'xing') || null;
+  const XINGKAI_FONT = FONTS.find((f) => f.id === 'jxp-xingkai') || FONTS.find((f) => f.styleKey === 'xingkai') || null;
+  const KNOWN_BADGES = new Set(['kai', 'xing', 'xingkai']);
 
   const ENTRIES = Object.entries(DATA.entries).map(([ch, value]) => ({
     ch,
     cp: ch.codePointAt(0),
     strokes: value[0],
     mask: value[1],
-    cell: value[2],
   }));
 
-  const XING_POS = [];
-  if (DATA.xing) {
-    DATA.xing.labels.forEach((_, cell) => {
-      const pageIndex = Math.floor(cell / 100);
-      const inPage = cell % 100;
-      const row = Math.floor(inPage / 10);
-      const col = inPage % 10;
-      XING_POS.push({
-        file: DATA.xing.files[pageIndex],
-        bx: ((col * 100) / 9).toFixed(3) + '%',
-        by: ((row * 100) / 9).toFixed(3) + '%',
-        page: DATA.xing.pages[pageIndex],
+  // version 2：每张扫描图集独立描述（列 × 行 × 页数），并支持同一字有多个写法
+  const ATLAS_CELLS = new Map(); // fontId -> 按格位索引的定位信息
+  const ATLAS_CHARS = new Map(); // fontId -> Map(字 -> [格位, ...])
+  for (const font of ATLAS_FONTS) {
+    const cfg = DATA.atlases && DATA.atlases[font.id];
+    if (!cfg) continue;
+    const perPage = cfg.cols * cfg.rows;
+    const cells = new Array(cfg.labels.length).fill(null);
+    const chars = new Map();
+    cfg.labels.forEach((label, cell) => {
+      if (!label) return;
+      const pageIndex = Math.floor(cell / perPage);
+      const inPage = cell % perPage;
+      const row = Math.floor(inPage / cfg.cols);
+      const col = inPage % cfg.cols;
+      cells[cell] = {
+        file: cfg.files[pageIndex],
+        bx: (cfg.cols > 1 ? (col * 100) / (cfg.cols - 1) : 0).toFixed(3) + '%',
+        by: (cfg.rows > 1 ? (row * 100) / (cfg.rows - 1) : 0).toFixed(3) + '%',
+        bw: cfg.cols * 100 + '%',
+        bh: cfg.rows * 100 + '%',
+        page: cfg.pages[pageIndex],
         row,
         col,
-      });
+      };
+      if (!chars.has(label)) chars.set(label, []);
+      chars.get(label).push(cell);
     });
+    ATLAS_CELLS.set(font.id, cells);
+    ATLAS_CHARS.set(font.id, chars);
+  }
+
+  function atlasCellList(font, ch) {
+    const map = ATLAS_CHARS.get(font.id);
+    return (map && map.get(ch)) || [];
+  }
+
+  function badgeKey(styleKey) {
+    return KNOWN_BADGES.has(styleKey) ? styleKey : 'other';
   }
 
   const SAMPLES = [
@@ -141,7 +165,10 @@
     return n > 0 ? cnNumber(n) + '画' : '笔画待考';
   }
 
-  function styleMark(style) {
+  function styleMark(style, styleKey = '') {
+    if (styleKey === 'kai') return '楷';
+    if (styleKey === 'xing') return '行';
+    if (styleKey === 'xingkai') return '行楷';
     return Array.from(String(style || ''))[0] || '体';
   }
 
@@ -207,6 +234,7 @@
     const total = ENTRIES.length;
     const kaiCount = KAI_FONT ? KAI_FONT.count : 0;
     const xingCount = XING_FONT ? XING_FONT.count : 0;
+    const xingkaiCount = XINGKAI_FONT ? XINGKAI_FONT.count : 0;
     const setText = (sel, value) => {
       const el = $(sel);
       if (el) el.textContent = value;
@@ -215,11 +243,13 @@
     setText('#statChars', formatNumber(total));
     setText('#statKai', formatNumber(kaiCount));
     setText('#statXing', formatNumber(xingCount));
+    setText('#statXingkai', formatNumber(xingkaiCount));
     setText('#aboutKai', formatNumber(kaiCount));
     setText('#aboutXing', formatNumber(xingCount));
+    setText('#aboutXingkai', formatNumber(xingkaiCount));
     setText(
       '#footerMeta',
-      `楷书 ${formatNumber(kaiCount)} 字 · 行书 ${formatNumber(xingCount)} 字 · 笔画数据来自 Unicode Unihan`
+      `楷书 ${formatNumber(kaiCount)} 字 · 行书 ${formatNumber(xingCount)} 字 · 行楷 ${formatNumber(xingkaiCount)} 字 · 共 ${formatNumber(total)} 字 · 笔画数据来自 Unicode Unihan`
     );
   }
 
@@ -274,7 +304,7 @@
     ];
     for (const font of scoped) {
       fontButtons.push(
-        `<button class="chip" type="button" data-font="${esc(font.id)}" aria-pressed="${state.fontId === font.id}"><span class="font-mark style-${esc(font.styleKey)}" aria-hidden="true">${esc(styleMark(font.style))}</span>${esc(font.style)}<span class="chip-count">${formatNumber(font.count)} 字</span></button>`
+        `<button class="chip" type="button" data-font="${esc(font.id)}" aria-pressed="${state.fontId === font.id}"><span class="font-mark style-${esc(badgeKey(font.styleKey))}" aria-hidden="true">${esc(styleMark(font.style, font.styleKey))}</span>${esc(font.style)}<span class="chip-count">${formatNumber(font.count)} 字</span></button>`
       );
     }
     fontChips.innerHTML = fontButtons.join('');
@@ -372,10 +402,11 @@
      字帖预览
      ------------------------------------------------------------------------ */
   function atlasGlyphHtml(font, cell, { className = 'glyph glyph-atlas', aria = null } = {}) {
-    const pos = XING_POS[cell];
+    const cells = ATLAS_CELLS.get(font.id);
+    const pos = cells ? cells[cell] : null;
     if (!pos) return '';
     const label = aria ? ` role="img" aria-label="${esc(aria)}"` : ' aria-hidden="true"';
-    return `<span class="${className}" style="background-image:url('${pos.file}');--bx:${pos.bx};--by:${pos.by}"${label}></span>`;
+    return `<span class="${className}" style="background-image:url('${pos.file}');--bx:${pos.bx};--by:${pos.by};--bw:${pos.bw};--bh:${pos.bh}"${label}></span>`;
   }
 
   function fontGlyphHtml(font, ch, className = 'glyph glyph-font') {
@@ -451,7 +482,7 @@
         covered++;
         tokenHtml =
           font.kind === 'atlas'
-            ? atlasGlyphHtml(font, DATA.entries[ch][2], { aria: ch })
+            ? atlasGlyphHtml(font, atlasCellList(font, ch)[0], { aria: ch })
             : fontGlyphHtml(font, ch);
       } else {
         if (!missing.includes(ch)) missing.push(ch);
@@ -480,7 +511,9 @@
     if (missing.length) {
       const hint =
         font.kind === 'atlas'
-          ? '行书字库仅收录《最常用1000字》，其余字可切换楷书查看。'
+          ? font.styleKey === 'xing'
+            ? '行书字库仅收录《最常用1000字》，其余字可切换其他字体查看。'
+            : '行楷字库收录《通用规范汉字表》一、二级共 6,500 字，表外字可切换其他字体查看。'
           : font.kind === 'font'
           ? '该字体文件里没有这些字，已用虚线框标出。'
           : '可在上方切换其他字体查看。';
@@ -497,7 +530,7 @@
       <article class="paper-card preview-board" data-font-board="${esc(font.id)}">
         <header class="board-head">
           <div class="board-ident">
-            <span class="font-seal style-${esc(font.styleKey)}" aria-hidden="true">${esc(styleMark(font.style))}</span>
+            <span class="font-seal style-${esc(badgeKey(font.styleKey))}${Array.from(styleMark(font.style, font.styleKey)).length > 1 ? ' mark-wide' : ''}" aria-hidden="true">${esc(styleMark(font.style, font.styleKey))}</span>
             <div>
               <h3>${esc(font.writer)} · ${esc(font.style)} <small>${kindLabel}</small></h3>
             </div>
@@ -575,19 +608,22 @@
 
     const primaryHtml =
       primary.kind === 'atlas'
-        ? atlasGlyphHtml(primary, item.cell, {
+        ? atlasGlyphHtml(primary, atlasCellList(primary, item.ch)[0], {
             className: 'card-glyph is-atlas',
             aria: null,
           })
         : fontGlyphHtml(primary, item.ch, 'card-glyph is-font');
     const altHtml = alt
-      ? atlasGlyphHtml(alt, item.cell, { className: 'card-glyph is-atlas is-alt', aria: null })
+      ? atlasGlyphHtml(alt, atlasCellList(alt, item.ch)[0], {
+          className: 'card-glyph is-atlas is-alt',
+          aria: null,
+        })
       : '';
     const badges = available
-      .map(
-        (f) =>
-          `<i class="badge badge-${esc(f.styleKey === 'kai' || f.styleKey === 'xing' ? f.styleKey : 'other')}" title="${esc(f.writer)} · ${esc(f.style)}">${esc(styleMark(f.style))}</i>`
-      )
+      .map((f) => {
+        const mark = styleMark(f.style, f.styleKey);
+        return `<i class="badge badge-${esc(badgeKey(f.styleKey))}${Array.from(mark).length > 1 ? ' badge-wide' : ''}" title="${esc(f.writer)} · ${esc(f.style)}">${esc(mark)}</i>`;
+      })
       .join('');
     const label = `${item.ch}，${strokeLabel(item.strokes)}，${available
       .map((f) => f.writer + f.style)
@@ -659,10 +695,10 @@
         ? '按笔画从少到多排列'
         : `当前只看「${strokeLabel(state.stroke)}」`;
     const legend = fonts
-      .map(
-        (f) =>
-          `<span><i class="badge badge-${esc(f.styleKey === 'kai' || f.styleKey === 'xing' ? f.styleKey : 'other')}" aria-hidden="true">${esc(styleMark(f.style))}</i>${esc(f.writer)} · ${esc(f.style)}</span>`
-      )
+      .map((f) => {
+        const mark = styleMark(f.style, f.styleKey);
+        return `<span><i class="badge badge-${esc(badgeKey(f.styleKey))}${Array.from(mark).length > 1 ? ' badge-wide' : ''}" aria-hidden="true">${esc(mark)}</i>${esc(f.writer)} · ${esc(f.style)}</span>`;
+      })
       .join('');
     const hasVector = fonts.some((f) => f.kind === 'font');
     const hasAtlas = fonts.some((f) => f.kind === 'atlas');
@@ -827,7 +863,7 @@
     FONTS.forEach((font, index) => {
       if (!(entry[1] & (1 << index))) return;
       if (font.kind === 'atlas') {
-        const cells = (DATA.xingVariants && DATA.xingVariants[ch]) || [entry[2]];
+        const cells = atlasCellList(font, ch);
         cells.forEach((cell, i) => {
           tiles.push({ font, cell, variant: i + 1, variants: cells.length });
         });
