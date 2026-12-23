@@ -28,7 +28,6 @@
   const ALL_FONT_IDS = new Set(FONTS.map((f) => f.id));
   const ATLAS_FONTS = FONTS.filter((f) => f.kind === 'atlas');
   const KAI_FONT = FONTS.find((f) => f.styleKey === 'kai') || null;
-  const XING_FONT = FONTS.find((f) => f.id === 'tyz-xing') || FONTS.find((f) => f.styleKey === 'xing') || null;
   const XINGKAI_FONT = FONTS.find((f) => f.id === 'jxp-xingkai') || FONTS.find((f) => f.styleKey === 'xingkai') || null;
   const KNOWN_BADGES = new Set(['kai', 'xing', 'xingkai']);
 
@@ -61,6 +60,7 @@
         bw: cfg.cols * 100 + '%',
         bh: cfg.rows * 100 + '%',
         page: cfg.pages[pageIndex],
+        pageIndex,
         row,
         col,
       };
@@ -79,6 +79,48 @@
   function badgeKey(styleKey) {
     return KNOWN_BADGES.has(styleKey) ? styleKey : 'other';
   }
+
+  // 按需加载 / 本机缓存：列出全部可下载资源与字节数，用于计算进度
+  const ALL_RESOURCES = [];
+  for (const font of FONTS) {
+    if (font.kind === 'font') {
+      ALL_RESOURCES.push({
+        key: `font:${font.id}`,
+        url: font.file,
+        bytes: font.bytes || 0,
+        kind: 'font',
+        fontId: font.id,
+        label: `${font.writer} · ${font.style}字体`,
+      });
+    } else if (font.kind === 'atlas') {
+      const cfg = DATA.atlases && DATA.atlases[font.id];
+      if (!cfg) continue;
+      cfg.files.forEach((file, pageIndex) => {
+        ALL_RESOURCES.push({
+          key: `atlas:${font.id}:${pageIndex}`,
+          url: file,
+          bytes: (cfg.fileBytes && cfg.fileBytes[pageIndex]) || 0,
+          kind: 'atlas',
+          fontId: font.id,
+          pageIndex,
+          label: `${font.writer} · ${font.style}第 ${cfg.pages[pageIndex]} 页`,
+        });
+      });
+    }
+  }
+  const RESOURCE_BY_KEY = new Map(ALL_RESOURCES.map((res) => [res.key, res]));
+  const RESOURCE_STATE = new Map(
+    ALL_RESOURCES.map((res) => [res.key, { ...res, status: 'idle', loaded: 0, fromCache: false }])
+  );
+  const TOTAL_BYTES = DATA.totalBytes || ALL_RESOURCES.reduce((sum, res) => sum + (res.bytes || 0), 0);
+  const CACHE_API = typeof caches !== 'undefined' && /^https?:$/.test(location.protocol);
+  const CACHE_NAME = `mozi-assets-${DATA.generated || 'v2'}-${TOTAL_BYTES}`;
+  const atlasUrlPromises = new Map(); // key -> Promise<blobUrl | directUrl>
+  const atlasObjectUrls = new Map(); // key -> blobUrl / directUrl
+  // 同步拿到 cache 句柄的 Promise，避免字体比 initCache 更早开始下载而漏缓存
+  let cachePromise = CACHE_API ? caches.open(CACHE_NAME).catch(() => null) : Promise.resolve(null);
+  let cacheUsable = CACHE_API;
+  let cachingAll = false;
 
   const SAMPLES = [
     { label: '永和九年', text: '永和九年，岁在癸丑。' },
@@ -104,6 +146,7 @@
     rendered: 0,
     hasMore: false,
     groupGrids: new Map(),
+    stageActivated: false,
   };
 
   /* ------------------------------------------------------------------------
@@ -118,6 +161,12 @@
   const fontChips = $('#fontChips');
   const filterSummary = $('#filterSummary');
   const resetFiltersBtn = $('#resetFilters');
+  const loaderCard = $('#loaderCard');
+  const loaderFill = $('#loaderFill');
+  const loaderPercent = $('#loaderPercent');
+  const loaderBar = $('#loaderBar');
+  const loaderHint = $('#loaderHint');
+  const cacheAllBtn = $('#cacheAllBtn');
   const stage = $('#stage');
   const navPreview = $('#navPreview');
   const navBrowse = $('#navBrowse');
@@ -138,6 +187,7 @@
   let renderTimer = null;
   let isComposing = false;
   let loadObserver = null;
+  let stageObserver = null;
 
   /* ------------------------------------------------------------------------
      工具函数
@@ -220,25 +270,348 @@
   }
 
   /* ------------------------------------------------------------------------
-     字体声明
+     资源按需加载 / 加载进度 / 本机缓存（Cache Storage）
      ------------------------------------------------------------------------ */
-  function injectFontFaces() {
-    const css = FONTS.filter((f) => f.kind === 'font')
-      .map((f) => {
-        const format = f.format === 'woff2' ? 'woff2' : f.format === 'woff' ? 'woff' : f.format === 'otf' ? 'opentype' : 'truetype';
-        return `@font-face{font-family:"${f.cssFamily}";src:url("${f.file}") format("${format}");font-display:swap;}`;
+  const formatMB = (bytes) => `${(bytes / 1048576).toFixed(2)} MB`;
+
+  function assetHref(path) {
+    return new URL(path, location.href).href;
+  }
+
+  function atlasResource(fontId, pageIndex) {
+    return RESOURCE_BY_KEY.get(`atlas:${fontId}:${pageIndex}`);
+  }
+
+  function updateLoaderUI() {
+    if (!loaderCard) return;
+    let loaded = 0;
+    let allDone = true;
+    let hasError = false;
+    const active = [];
+    for (const res of RESOURCE_STATE.values()) {
+      const full = res.bytes || res.loaded || 0;
+      loaded += Math.min(res.loaded || 0, full);
+      if (res.status !== 'cached' && res.status !== 'done') allDone = false;
+      if (res.status === 'loading') active.push(res);
+      if (res.status === 'error') hasError = true;
+    }
+    const total = TOTAL_BYTES || loaded || 1;
+    const pct = allDone ? 100 : Math.max(0, Math.min(99, Math.floor((loaded / total) * 100)));
+    loaderFill.style.width = pct + '%';
+    loaderBar.setAttribute('aria-valuenow', String(pct));
+    loaderPercent.textContent = pct + '%';
+
+    const busy = cachingAll || active.length > 0;
+    loaderCard.classList.toggle('is-loading', busy);
+    loaderCard.classList.toggle('is-complete', allDone && !busy);
+    loaderCard.classList.toggle('is-error', hasError && !busy);
+
+    let hint;
+    if (allDone) {
+      hint = cacheUsable
+        ? '全部字库已缓存到本机，下次打开可直接使用'
+        : '全部字形已加载完成（当前环境不支持本机缓存）';
+    } else if (cachingAll) {
+      hint = `正在缓存全部字库… 已加载 ${formatMB(loaded)} / ${formatMB(total)}`;
+    } else if (active.length) {
+      const names = active
+        .slice(0, 2)
+        .map((r) => r.label)
+        .join('、');
+      hint = `正在加载 ${names}${active.length > 2 ? ` 等 ${active.length} 项` : ''}…（${formatMB(loaded)} / ${formatMB(total)}）`;
+    } else if (hasError) {
+      hint = `部分资源加载失败（已加载 ${formatMB(loaded)} / ${formatMB(total)}），可点右侧重试`;
+    } else {
+      hint = `按需加载 · 本机已加载 ${formatMB(loaded)} / ${formatMB(total)}`;
+    }
+    loaderHint.textContent = hint;
+
+    if (cacheAllBtn) {
+      if (allDone) {
+        cacheAllBtn.disabled = true;
+        cacheAllBtn.textContent = cacheUsable ? '已全部缓存 ✓' : '已全部加载 ✓';
+      } else if (cachingAll) {
+        cacheAllBtn.disabled = true;
+        cacheAllBtn.textContent = '正在缓存…';
+      } else if (hasError) {
+        cacheAllBtn.disabled = false;
+        cacheAllBtn.textContent = '重试缓存全部';
+      } else {
+        cacheAllBtn.disabled = false;
+        cacheAllBtn.textContent = cacheUsable ? '缓存全部到本机' : '加载全部字形';
+      }
+    }
+  }
+
+  async function initCache() {
+    const cache = await cachePromise;
+    if (!cache) {
+      cacheUsable = false;
+      updateLoaderUI();
+      return;
+    }
+    cacheUsable = true;
+    try {
+      const requests = await cache.keys();
+      const paths = new Set(requests.map((req) => new URL(req.url).pathname));
+      for (const res of RESOURCE_STATE.values()) {
+        if (paths.has(new URL(assetHref(res.url)).pathname)) {
+          res.status = 'cached';
+          res.loaded = res.bytes;
+          res.fromCache = true;
+        }
+      }
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter((key) => key.startsWith('mozi-assets-') && key !== CACHE_NAME)
+          .map((key) => caches.delete(key))
+      );
+    } catch (err) {
+      console.warn('本机缓存不可用，改为普通加载', err);
+      cacheUsable = false;
+      cachePromise = null;
+    }
+    updateLoaderUI();
+  }
+
+  async function fetchAssetBytes(res) {
+    const st = RESOURCE_STATE.get(res.key);
+    if (!st) throw new Error(`未知资源 ${res.key}`);
+    if (st.promise) return st.promise;
+
+    st.status = 'loading';
+    st.loaded = 0;
+    updateLoaderUI();
+    st.promise = (async () => {
+      const href = assetHref(res.url);
+      const cache = cachePromise ? await cachePromise : null;
+      if (cache) {
+        const hit = await cache.match(href);
+        if (hit) {
+          const buf = await hit.arrayBuffer();
+          st.status = 'cached';
+          st.loaded = res.bytes || buf.byteLength;
+          st.fromCache = true;
+          updateLoaderUI();
+          return buf;
+        }
+      }
+
+      const resp = await fetch(href);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      let buffer;
+      if (resp.body && resp.body.getReader) {
+        const reader = resp.body.getReader();
+        const chunks = [];
+        let loaded = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          loaded += value.length;
+          st.loaded = res.bytes ? Math.min(loaded, res.bytes) : loaded;
+          updateLoaderUI();
+        }
+        const merged = new Uint8Array(loaded);
+        let offset = 0;
+        for (const chunk of chunks) {
+          merged.set(chunk, offset);
+          offset += chunk.length;
+        }
+        buffer = merged.buffer;
+      } else {
+        buffer = await resp.arrayBuffer();
+        st.loaded = res.bytes || buffer.byteLength;
+      }
+
+      if (cache) {
+        try {
+          const type = resp.headers.get('content-type') || (res.kind === 'font' ? 'font/woff2' : 'image/webp');
+          await cache.put(
+            href,
+            new Response(buffer, {
+              status: 200,
+              headers: { 'Content-Type': type, 'Content-Length': String(buffer.byteLength) },
+            })
+          );
+          st.fromCache = true;
+        } catch (err) {
+          st.cacheError = true;
+        }
+      }
+      st.status = 'done';
+      st.loaded = res.bytes || buffer.byteLength;
+      updateLoaderUI();
+      return buffer;
+    })();
+
+    try {
+      return await st.promise;
+    } catch (err) {
+      st.status = 'error';
+      st.promise = null;
+      st.loaded = 0;
+      updateLoaderUI();
+      throw err;
+    }
+  }
+
+  function ensureAtlasUrl(fontId, pageIndex) {
+    const key = `atlas:${fontId}:${pageIndex}`;
+    if (atlasObjectUrls.has(key)) return Promise.resolve(atlasObjectUrls.get(key));
+    if (atlasUrlPromises.has(key)) return atlasUrlPromises.get(key);
+    const res = atlasResource(fontId, pageIndex);
+    if (!res) return Promise.reject(new Error(`未知图集页 ${fontId}#${pageIndex}`));
+
+    let promise;
+    if (CACHE_API) {
+      promise = fetchAssetBytes(res).then((buffer) => {
+        const blob = new Blob([buffer], { type: 'image/webp' });
+        const url = URL.createObjectURL(blob);
+        atlasObjectUrls.set(key, url);
+        return url;
+      });
+    } else {
+      // file:// 等不支持 Cache Storage 的环境：用 Image 预加载原始文件，直接作为背景地址
+      const st = RESOURCE_STATE.get(res.key);
+      if (!st.promise) {
+        st.status = 'loading';
+        st.loaded = 0;
+        updateLoaderUI();
+        st.promise = new Promise((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => {
+            st.status = 'done';
+            st.loaded = res.bytes;
+            updateLoaderUI();
+            const url = assetHref(res.url);
+            atlasObjectUrls.set(key, url);
+            resolve(url);
+          };
+          img.onerror = () => {
+            st.status = 'error';
+            st.loaded = 0;
+            st.promise = null;
+            updateLoaderUI();
+            reject(new Error('图集加载失败'));
+          };
+          img.src = assetHref(res.url);
+        });
+      }
+      promise = st.promise;
+    }
+    atlasUrlPromises.set(key, promise);
+    promise.catch(() => atlasUrlPromises.delete(key));
+    return promise;
+  }
+
+  async function loadVectorFont(font) {
+    const res = RESOURCE_BY_KEY.get(`font:${font.id}`);
+    if (!res) throw new Error(`缺少字体资源描述 ${font.id}`);
+    if (CACHE_API) {
+      const buffer = await fetchAssetBytes(res);
+      const face = new FontFace(font.cssFamily, buffer);
+      await face.load();
+      document.fonts.add(face);
+      return;
+    }
+    // file:// 模式：@font-face + document.fonts.load 直接读取本地字体
+    const styleId = `fontface-${font.id}`;
+    if (!document.getElementById(styleId)) {
+      const format =
+        font.format === 'woff2'
+          ? 'woff2'
+          : font.format === 'otf'
+          ? 'opentype'
+          : font.format === 'ttf'
+          ? 'truetype'
+          : 'woff';
+      const style = document.createElement('style');
+      style.id = styleId;
+      style.textContent = `@font-face{font-family:"${font.cssFamily}";src:url("${font.file}") format("${format}");font-display:block;}`;
+      document.head.appendChild(style);
+    }
+    await document.fonts.load(`1em "${font.cssFamily}"`, '永和九年');
+    const st = RESOURCE_STATE.get(res.key);
+    if (st) {
+      st.status = 'done';
+      st.loaded = res.bytes;
+      updateLoaderUI();
+    }
+  }
+
+  function ensureFontReady(font) {
+    if (font._ready || font._failed || font._promise) return;
+    font._promise = loadVectorFont(font)
+      .then(() => {
+        font._ready = true;
       })
-      .join('\n');
-    const style = document.createElement('style');
-    style.id = 'mozifont-faces';
-    style.textContent = css;
-    document.head.appendChild(style);
+      .catch((err) => {
+        console.warn(`字体 ${font.id} 加载失败，将使用系统楷体回退`, err);
+        font._failed = true;
+      })
+      .finally(() => {
+        font._promise = null;
+        queueMicrotask(() => renderAll(false));
+      });
+  }
+
+  async function cacheAllResources() {
+    if (cachingAll) return;
+    cachingAll = true;
+    updateLoaderUI();
+    const queue = Array.from(RESOURCE_STATE.values()).filter(
+      (res) => res.status !== 'cached' && res.status !== 'done'
+    );
+    const worker = async () => {
+      while (queue.length) {
+        const res = queue.shift();
+        if (res.status === 'loading' && res.promise) {
+          try {
+            await res.promise;
+          } catch (err) {
+            // 错误已记录在资源状态里，这里继续处理下一项
+          }
+          continue;
+        }
+        try {
+          if (res.kind === 'font') {
+            const font = FONTS.find((f) => f.id === res.fontId);
+            if (font) {
+              if (!font._ready) {
+                font._failed = false;
+                try {
+                  await loadVectorFont(font);
+                  font._ready = true;
+                } catch (err) {
+                  font._failed = true;
+                  console.warn('缓存字体失败', err);
+                }
+              }
+            } else {
+              await fetchAssetBytes(res);
+            }
+          } else {
+            await ensureAtlasUrl(res.fontId, res.pageIndex);
+          }
+        } catch (err) {
+          console.warn('缓存资源失败', res.key, err);
+        }
+      }
+    };
+    try {
+      await Promise.all([worker(), worker(), worker()]);
+    } finally {
+      cachingAll = false;
+      updateLoaderUI();
+      renderAll(false);
+    }
   }
 
   function hydrateStatic() {
     const total = ENTRIES.length;
     const kaiCount = KAI_FONT ? KAI_FONT.count : 0;
-    const xingCount = XING_FONT ? XING_FONT.count : 0;
     const xingkaiCount = XINGKAI_FONT ? XINGKAI_FONT.count : 0;
     const setText = (sel, value) => {
       const el = $(sel);
@@ -247,14 +620,12 @@
     setText('#statFonts', formatNumber(FONTS.length));
     setText('#statChars', formatNumber(total));
     setText('#statKai', formatNumber(kaiCount));
-    setText('#statXing', formatNumber(xingCount));
     setText('#statXingkai', formatNumber(xingkaiCount));
     setText('#aboutKai', formatNumber(kaiCount));
-    setText('#aboutXing', formatNumber(xingCount));
     setText('#aboutXingkai', formatNumber(xingkaiCount));
     setText(
       '#footerMeta',
-      `楷书 ${formatNumber(kaiCount)} 字 · 行书 ${formatNumber(xingCount)} 字 · 行楷 ${formatNumber(xingkaiCount)} 字 · 共 ${formatNumber(total)} 字 · 笔画数据来自 Unicode Unihan`
+      `楷书 ${formatNumber(kaiCount)} 字 · 行楷 ${formatNumber(xingkaiCount)} 字 · 共 ${formatNumber(total)} 字 · 笔画数据来自 Unicode Unihan`
     );
   }
 
@@ -428,14 +799,30 @@
   /* ------------------------------------------------------------------------
      渲染总入口
      ------------------------------------------------------------------------ */
+  function renderStageIdle() {
+    stage.innerHTML = `
+      <div class="paper-card empty-state stage-idle">
+        <span class="empty-seal" aria-hidden="true">字</span>
+        <h3>字库总览会在滚动到这里时加载</h3>
+        <p>为了省流量，首屏只读取字库目录；田英章楷书字体与荆霄鹏行楷图集都会按需加载。</p>
+      </div>`;
+  }
+
+  function renderStageLoading(fonts) {
+    const pending = fonts.filter((f) => f.kind === 'font' && !f._ready && !f._failed);
+    const labels = pending.map((f) => `${f.writer} · ${f.style}`).join('、') || '字库';
+    const bytes = pending.reduce((sum, f) => sum + (f.bytes || 0), 0);
+    stage.innerHTML = `
+      <div class="paper-card stage-loading" role="status" aria-live="polite">
+        <div class="stage-loading-title"><span class="loading-ring" aria-hidden="true"></span>正在加载 ${esc(labels)}…</div>
+        <p>${bytes ? `首次打开需要下载约 ${formatMB(bytes)} 的字体文件；` : ''}加载完成后才会显示字形，不会用黑体代替。</p>
+        <div class="stage-loading-lines" aria-hidden="true"><span></span><span></span><span></span></div>
+      </div>`;
+  }
+
   function renderAll(animate = false, options = {}) {
     const mode = state.text.trim() ? 'preview' : 'browse';
     state.mode = mode;
-
-    // 从预览切回总览时，如果笔画筛选已不适用则重置
-    if (mode === 'browse' && state.stroke !== 'all') {
-      // 保留笔画筛选（若当前字库下该笔画没有任何字，renderBrowse 会自动回退）
-    }
 
     if (animate) {
       stage.classList.remove('is-switching');
@@ -449,30 +836,90 @@
 
     stage.style.setProperty('--preview-size', state.previewSize + 'px');
 
+    // 首屏/手机端：字库总览进入视口附近后才激活；输入文字则立即进入预览
+    if (mode === 'preview' || options.fromInput) state.stageActivated = true;
+    if (mode === 'browse' && !state.stageActivated) {
+      renderStageIdle();
+      return;
+    }
+
+    // 矢量字体按需加载：未就绪时先显示加载占位，字体失败才回退系统楷体
+    const fonts = activeFonts();
+    const pendingFonts = fonts.filter((f) => f.kind === 'font' && !f._ready && !f._failed);
+    if (pendingFonts.length) {
+      pendingFonts.forEach((font) => ensureFontReady(font));
+      renderStageLoading(fonts);
+      return;
+    }
+
     if (mode === 'preview') {
       renderPreview();
     } else {
       renderBrowse();
-    }
-
-    if (!options.keepScroll && options.fromInput === true) {
-      // 输入时保持视口稳定，不做自动滚动
     }
   }
 
   /* ------------------------------------------------------------------------
      字帖预览
      ------------------------------------------------------------------------ */
-  function atlasGlyphHtml(font, cell, { className = 'glyph glyph-atlas', aria = null } = {}) {
+  function atlasGlyphHtml(font, cell, { className = 'glyph glyph-atlas', aria = null, lazy = false } = {}) {
     const cells = ATLAS_CELLS.get(font.id);
     const pos = cells ? cells[cell] : null;
     if (!pos) return '';
     const label = aria ? ` role="img" aria-label="${esc(aria)}"` : ' aria-hidden="true"';
-    return `<span class="${className}" style="background-image:url('${pos.file}');--bx:${pos.bx};--by:${pos.by};--bw:${pos.bw};--bh:${pos.bh}"${label}></span>`;
+    return `<span class="${className}" style="--bx:${pos.bx};--by:${pos.by};--bw:${pos.bw};--bh:${pos.bh}" data-atlas-font="${esc(font.id)}" data-atlas-page="${pos.pageIndex}" data-atlas-cell="${cell}"${lazy ? ' data-atlas-lazy="1"' : ''}${label}></span>`;
+  }
+
+  // 矢量字体加载前/失败时的回退顺序：系统楷体优先，绝不再落到默认黑体
+  function fontStack(font) {
+    return `'${esc(font.cssFamily)}','Kaiti SC','STKaiti','KaiTi','楷体','Songti SC','STSong','SimSun',serif`;
   }
 
   function fontGlyphHtml(font, ch, className = 'glyph glyph-font') {
-    return `<span class="${className}" style="font-family:'${esc(font.cssFamily)}'">${esc(ch)}</span>`;
+    return `<span class="${className}${font._failed ? ' is-font-fallback' : ''}" style="font-family:${fontStack(font)}">${esc(ch)}</span>`;
+  }
+
+  // 把尚未加载的图集字形按「图集页」去重加载，拿到本机缓存地址后填到对应格子上
+  function hydrateAtlasGlyphs(root, { includeLazy = false } = {}) {
+    if (!root) return;
+    const selector =
+      '[data-atlas-font]:not([data-atlas-ready]):not(.is-atlas-error)' +
+      (includeLazy ? '' : ':not([data-atlas-lazy])');
+    const groups = new Map();
+    root.querySelectorAll(selector).forEach((el) => {
+      if (el.dataset.atlasLoading === '1') return;
+      const key = `${el.dataset.atlasFont}|${el.dataset.atlasPage}`;
+      if (!groups.has(key)) {
+        groups.set(key, {
+          fontId: el.dataset.atlasFont,
+          pageIndex: Number(el.dataset.atlasPage),
+          els: [],
+        });
+      }
+      groups.get(key).els.push(el);
+    });
+    for (const group of groups.values()) {
+      group.els.forEach((el) => {
+        el.dataset.atlasLoading = '1';
+      });
+      ensureAtlasUrl(group.fontId, group.pageIndex)
+        .then((url) => {
+          group.els.forEach((el) => {
+            el.style.backgroundImage = `url("${url}")`;
+            el.dataset.atlasReady = '1';
+            el.classList.add('is-atlas-ready');
+            delete el.dataset.atlasLoading;
+          });
+        })
+        .catch((err) => {
+          console.warn('图集页加载失败', group.fontId, group.pageIndex, err);
+          group.els.forEach((el) => {
+            el.classList.add('is-atlas-error');
+            el.title = '字形加载失败，请检查网络后重试';
+            delete el.dataset.atlasLoading;
+          });
+        });
+    }
   }
 
   const OPENING_PUNCT = /[（《【「『“‘〈〔〖「『(\[{]/;
@@ -568,7 +1015,10 @@
     const { html, covered, total, missing } = buildSheetHtml(font, units);
     const isFull = covered === total;
     const kindLabel = font.kind === 'font' ? '矢量字库' : '扫描字形';
-    const kindChip = font.kind === 'font' ? '矢量字体 · 可任意放大' : '字形图集 · 原大 128px';
+    const kindChip = font.kind === 'font' ? '矢量字体 · 可任意放大' : '字形图集 · 按需加载';
+    const fallbackChip = font._failed
+      ? '<span class="meta-chip is-partial">字体加载失败 · 已用系统楷体代替</span>'
+      : '';
     let missingHtml = '';
     if (missing.length) {
       const hint =
@@ -600,6 +1050,7 @@
           <div class="board-stats">
             <span class="meta-chip ${isFull ? 'is-full' : 'is-partial'}">覆盖 ${covered} / ${total} 字</span>
             <span class="meta-chip">${kindChip}</span>
+            ${fallbackChip}
           </div>
         </header>
         <div class="sheet">
@@ -645,6 +1096,7 @@
     $('#browseAllBtn', stage).addEventListener('click', () => {
       clearTextAndRender();
     });
+    hydrateAtlasGlyphs(stage);
   }
 
   /* ------------------------------------------------------------------------
@@ -679,6 +1131,7 @@
       ? atlasGlyphHtml(alt, atlasCellList(alt, item.ch)[0], {
           className: 'card-glyph is-atlas is-alt',
           aria: null,
+          lazy: true,
         })
       : '';
     const badges = available
@@ -816,6 +1269,15 @@
         if (!card) return;
         openDetail(card.dataset.char);
       });
+      // 悬停/聚焦时才加载卡片背后的行楷写法，不提前下载未用到的图集页
+      groups.addEventListener('pointerover', (event) => {
+        const card = event.target.closest('.char-card');
+        if (card) hydrateAtlasGlyphs(card, { includeLazy: true });
+      });
+      groups.addEventListener('focusin', (event) => {
+        const card = event.target.closest('.char-card');
+        if (card) hydrateAtlasGlyphs(card, { includeLazy: true });
+      });
     }
 
     const loadArea = $('#loadArea', stage);
@@ -864,6 +1326,8 @@
       const html = items.map((item) => buildCard(item, fonts)).join('');
       grid.insertAdjacentHTML('beforeend', html);
     }
+    // 只加载当前批次里作为主字形展示的图集页；悬停用的 alt 字形保持懒加载
+    hydrateAtlasGlyphs(groupsEl);
 
     state.rendered += slice.length;
     state.hasMore = state.rendered < state.list.length;
@@ -912,6 +1376,25 @@
       },
       { rootMargin: '700px 0px' }
     );
+  }
+
+  function setupStageObserver() {
+    if (!('IntersectionObserver' in window)) {
+      state.stageActivated = true;
+      renderAll(false);
+      return;
+    }
+    stageObserver = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        if (stageObserver) stageObserver.disconnect();
+        if (state.stageActivated) return;
+        state.stageActivated = true;
+        renderAll(false);
+      },
+      { rootMargin: '-120px 0px -8% 0px' }
+    );
+    stageObserver.observe(stage);
   }
 
   /* ------------------------------------------------------------------------
@@ -970,6 +1453,7 @@
       dialog.setAttribute('open', '');
     }
     document.body.classList.add('is-dialog-open');
+    hydrateAtlasGlyphs(dialogTiles);
   }
 
   function closeDetail() {
@@ -1068,6 +1552,12 @@
 
     resetFiltersBtn.addEventListener('click', () => resetFilters());
 
+    if (cacheAllBtn) {
+      cacheAllBtn.addEventListener('click', () => {
+        cacheAllResources();
+      });
+    }
+
     navPreview.addEventListener('click', (event) => {
       event.preventDefault();
       textInput.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
@@ -1083,19 +1573,24 @@
       scrollToStage();
     });
 
-    // 跳转到「字库说明」前先把剩余卡片全部展开，避免自动加载把说明区域继续往下推
+    // 跳转到「字库说明」：瞬间定位；若总览还没激活，先暂停观察器，避免跳到说明时顺手把总览激活
     document.querySelectorAll('a[href="#about"]').forEach((link) => {
       link.addEventListener('click', (event) => {
         event.preventDefault();
-        if (state.mode === 'browse' && state.hasMore) {
-          while (state.hasMore) appendNextBatch();
-        }
         const about = $('#about');
-        if (about) {
-          about.scrollIntoView({
-            behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-            block: 'start',
-          });
+        if (!about) return;
+        const wasIdleBrowse = state.mode === 'browse' && !state.stageActivated;
+        if (wasIdleBrowse && stageObserver) stageObserver.disconnect();
+        // 用 instant 覆盖 CSS 的 scroll-behavior: smooth，避免滚动途中经过总览而误触发懒加载
+        const top = about.getBoundingClientRect().top + window.scrollY - 10;
+        window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
+        if (wasIdleBrowse && stageObserver) {
+          // 回到上方、字库总览重新进入视口时再激活；在说明区域停留时不会触发
+          setTimeout(() => {
+            if (!state.stageActivated && state.mode === 'browse' && stageObserver) {
+              stageObserver.observe(stage);
+            }
+          }, 160);
         }
       });
     });
@@ -1141,14 +1636,17 @@
      启动
      ------------------------------------------------------------------------ */
   function init() {
-    injectFontFaces();
     hydrateStatic();
     renderSamples();
+    renderFilterBar();
     bindEvents();
     setupLoadObserver();
     autoGrow();
     updateInputMeta();
-    renderAll(false);
+    updateLoaderUI();
+    initCache();
+    renderStageIdle();
+    setupStageObserver();
   }
 
   init();

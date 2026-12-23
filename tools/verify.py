@@ -16,10 +16,10 @@ TOOLS = ROOT / "tools"
 
 BUILTIN = {
     "tyz-kai": {"kind": "font", "count": 6412},
-    "tyz-xing": {"kind": "atlas", "count": 986, "cells": 1000},
     "jxp-xingkai": {"kind": "atlas", "count": 6500, "cells": 7150},
 }
-BASE_UNION = 6876
+UNION_WITHOUT_XING = 6875
+UNION_WITH_XING = 6876
 
 
 def fail(message: str) -> None:
@@ -71,6 +71,8 @@ def main() -> None:
             path = ROOT / font["file"]
             if not path.exists():
                 fail(f"缺少字体文件 {font['file']}")
+            if font.get("bytes") != path.stat().st_size:
+                fail(f"字体 {font['id']} 的 bytes 与文件大小不一致")
             tt = TTFont(path, lazy=True)
             cmap = tt.getBestCmap() or {}
             tt.close()
@@ -98,19 +100,32 @@ def main() -> None:
             for ch in chars:
                 if ch not in entries or not (entries[ch][1] & bit):
                     fail(f"{font['id']} 的 {ch} 未写入目录条目")
-            for file in cfg["files"]:
+            file_bytes = cfg.get("fileBytes", [])
+            if len(file_bytes) != len(cfg["files"]):
+                fail(f"{font['id']} fileBytes 数量应与图集文件数一致")
+            for file, size in zip(cfg["files"], file_bytes):
                 path = ROOT / file
                 if not path.exists():
                     fail(f"缺少图集 {file}")
+                if path.stat().st_size != size:
+                    fail(f"图集 {file} 的 fileBytes 记录 {size} 与文件大小 {path.stat().st_size} 不一致")
                 with Image.open(path) as im:
                     if im.size != (cols * tile, rows * tile):
                         fail(f"图集 {file} 尺寸 {im.size} 应为 {(cols * tile, rows * tile)}")
+            if cfg.get("totalBytes") != sum(file_bytes) or font.get("bytes") != sum(file_bytes):
+                fail(f"{font['id']} 字节统计不一致")
         else:
             fail(f"未知字体类型：{font['kind']}")
 
+    total_bytes = sum(f.get("bytes", 0) for f in fonts)
+    if catalog.get("totalBytes") != total_bytes:
+        fail("catalog.totalBytes 与各字体 bytes 总和不一致")
+
     # 条目字段
-    if len(entries) < BASE_UNION:
-        fail(f"汉字并集至少应有 {BASE_UNION} 个，实际 {len(entries)}")
+    has_xing = "tyz-xing" in atlases
+    expected_union = UNION_WITH_XING if has_xing else UNION_WITHOUT_XING
+    if len(entries) < expected_union:
+        fail(f"汉字并集至少应有 {expected_union} 个，实际 {len(entries)}")
     if any(len(v) != 2 for v in entries.values()):
         fail("entries 每项应为 [笔画数, 位掩码]")
     if any(v[0] <= 0 or v[1] <= 0 for v in entries.values()):
@@ -118,16 +133,17 @@ def main() -> None:
     if max(v[0] for v in entries.values()) != 36:
         fail("最大笔画数应为 36（行楷收有 36 画字）")
 
-    # 田英章行书：1000 格 / 986 个不同汉字，重见字 13 个（14 个重复格）
-    xing = atlases.get("tyz-xing", {})
-    xing_labels = xing.get("labels", [])
-    if len(xing_labels) != 1000 or len(set(xing_labels)) != 986:
-        fail("行书字表应为 1000 格 / 986 个不同汉字")
-    from collections import Counter
+    # 田英章行书（默认不展示，仅 --with-xing 构建时存在）：1000 格 / 986 字
+    if has_xing:
+        xing = atlases.get("tyz-xing", {})
+        xing_labels = xing.get("labels", [])
+        if len(xing_labels) != 1000 or len(set(xing_labels)) != 986:
+            fail("行书字表应为 1000 格 / 986 个不同汉字")
+        from collections import Counter
 
-    dup_chars = [c for c, n in Counter(xing_labels).items() if n > 1]
-    if len(dup_chars) != 13 or sum(Counter(xing_labels)[c] - 1 for c in dup_chars) != 14:
-        fail("行书重见字应为 13 个不同字 / 14 个重复格")
+        dup_chars = [c for c, n in Counter(xing_labels).items() if n > 1]
+        if len(dup_chars) != 13 or sum(Counter(xing_labels)[c] - 1 for c in dup_chars) != 14:
+            fail("行书重见字应为 13 个不同字 / 14 个重复格")
 
     # 荆霄鹏行楷：与官方一、二级字表逐字、按页对齐
     xk = atlases.get("jxp-xingkai", {})
@@ -165,14 +181,30 @@ def main() -> None:
     for ref in re.findall(r'(?:src|href)="((?:assets|data)/[^"]+)"', html):
         if not (ROOT / ref.split("?", 1)[0]).exists():
             fail(f"index.html 引用了不存在的文件：{ref}")
-    for sel in ("statFonts", "statChars", "statXingkai", "aboutXingkai"):
+    for sel in (
+        "statFonts",
+        "statChars",
+        "statKai",
+        "statXingkai",
+        "aboutKai",
+        "aboutXingkai",
+        "loaderCard",
+        "loaderPercent",
+        "loaderFill",
+        "loaderBar",
+        "loaderHint",
+        "cacheAllBtn",
+    ):
         if f'id="{sel}"' not in html:
             fail(f"index.html 缺少 #{sel} 占位")
+    if 'id="statXing"' in html or 'id="aboutXing"' in html:
+        fail("index.html 不应再展示田英章行书统计占位")
 
-    print("[PASS] 目录、楷书字体、行书图集、行楷图集、官方字表与页面引用全部一致")
-    print(
-        f"       字体 {len(fonts)} 种 · 汉字 {len(entries)} 个 · 楷书 6412 / 行书 986（1000 格） / 行楷 6500（50 页）"
-    )
+    shown = " + ".join(f"{f['writer']}{f['style']}({f['count']})" for f in fonts)
+    print("[PASS] 目录、楷书字体、行楷图集、官方字表、资源字节数与页面引用全部一致")
+    print(f"       展示 {len(fonts)} 种字体：{shown} · 汉字并集 {len(entries)} 个 · 资源合计 {total_bytes / 1048576:.2f} MB")
+    if not has_xing:
+        print("       田英章行书当前未展示（构建时加 --with-xing 可恢复）")
 
 
 if __name__ == "__main__":

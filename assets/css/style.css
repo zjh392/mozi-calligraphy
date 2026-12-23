@@ -738,6 +738,173 @@ svg {
   text-decoration: underline;
 }
 
+/* 字库加载 / 本机缓存进度卡 */
+.loader-card {
+  padding: 12px 20px 11px;
+  box-shadow: 0 16px 36px -34px rgba(56, 39, 20, 0.35);
+}
+
+.loader-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.loader-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+
+.loader-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--jade);
+  box-shadow: 0 0 0 3px rgba(63, 98, 88, 0.14);
+  transition: background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.loader-card.is-loading .loader-dot {
+  background: var(--red);
+  box-shadow: 0 0 0 3px rgba(176, 58, 42, 0.14);
+  animation: dotPulse 1.1s ease-in-out infinite;
+}
+
+.loader-card.is-complete .loader-dot {
+  background: var(--jade);
+  box-shadow: 0 0 0 3px rgba(63, 98, 88, 0.16);
+}
+
+.loader-card.is-error .loader-dot {
+  background: var(--red);
+  box-shadow: 0 0 0 3px rgba(176, 58, 42, 0.18);
+}
+
+@keyframes dotPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
+.loader-percent {
+  color: var(--ink);
+  font-family: Georgia, "Times New Roman", var(--serif);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-track {
+  position: relative;
+  height: 7px;
+  margin-top: 9px;
+  border-radius: 999px;
+  background: rgba(68, 52, 34, 0.11);
+  box-shadow: inset 0 1px 2px rgba(68, 52, 34, 0.14);
+  overflow: hidden;
+}
+
+.progress-fill {
+  position: relative;
+  display: block;
+  width: 0%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--red), #d06a4f);
+  transition: width 0.28s ease, background 0.3s ease;
+  overflow: hidden;
+}
+
+.loader-card.is-complete .progress-fill {
+  background: linear-gradient(90deg, var(--jade), #6f9485);
+}
+
+.loader-card.is-loading .progress-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.42), transparent);
+  transform: translateX(-100%);
+  animation: progressShine 1.3s linear infinite;
+}
+
+@keyframes progressShine {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.loader-foot {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.loader-hint {
+  flex: 1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.loader-btn {
+  flex: none;
+  font-size: 11.5px;
+  line-height: 1.65;
+  white-space: nowrap;
+}
+
+.loader-btn[disabled] {
+  color: var(--muted);
+  cursor: default;
+  text-decoration: none;
+  opacity: 0.8;
+}
+
+/* 懒加载中的字形占位 */
+.glyph-atlas:not([data-atlas-ready]),
+.card-glyph.is-atlas:not([data-atlas-ready]),
+.style-glyph.is-atlas:not([data-atlas-ready]) {
+  border-radius: 8px;
+  background-color: rgba(63, 98, 88, 0.07);
+  animation: atlasPulse 1.25s ease-in-out infinite;
+}
+
+.glyph-atlas.is-atlas-error,
+.card-glyph.is-atlas.is-atlas-error,
+.style-glyph.is-atlas.is-atlas-error {
+  border: 1px dashed rgba(176, 58, 42, 0.4);
+  background-color: rgba(176, 58, 42, 0.06);
+  animation: none;
+}
+
+@keyframes atlasPulse {
+  0%,
+  100% {
+    background-color: rgba(63, 98, 88, 0.055);
+  }
+  50% {
+    background-color: rgba(63, 98, 88, 0.14);
+  }
+}
+
 /* ==========================================================================
    舞台：预览与总览
    ========================================================================== */
@@ -761,6 +928,85 @@ svg {
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+/* 首次加载矢量字体时的占位（绝不以黑体顶替） */
+.stage-loading {
+  padding: 42px 30px 40px;
+  text-align: center;
+}
+
+.stage-loading-title {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.loading-ring {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  border: 2px solid rgba(176, 58, 42, 0.2);
+  border-top-color: var(--red);
+  border-radius: 50%;
+  animation: spinRing 0.85s linear infinite;
+}
+
+@keyframes spinRing {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.stage-loading p {
+  margin: 10px auto 22px;
+  max-width: 520px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.stage-loading-lines {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.stage-loading-lines span {
+  display: block;
+  height: 13px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(68, 52, 34, 0.06), rgba(68, 52, 34, 0.14), rgba(68, 52, 34, 0.06));
+  background-size: 200% 100%;
+  animation: loadingShimmer 1.4s linear infinite;
+}
+
+.stage-loading-lines span:nth-child(1) {
+  width: min(520px, 82%);
+}
+
+.stage-loading-lines span:nth-child(2) {
+  width: min(430px, 68%);
+}
+
+.stage-loading-lines span:nth-child(3) {
+  width: min(330px, 52%);
+}
+
+@keyframes loadingShimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
   }
 }
 
@@ -1400,13 +1646,13 @@ svg {
   pointer-events: none;
 }
 
-.char-card:hover .card-glyph.is-alt,
-.char-card:focus-visible .card-glyph.is-alt {
+.char-card:hover .card-glyph.is-alt.is-atlas-ready,
+.char-card:focus-visible .card-glyph.is-alt.is-atlas-ready {
   opacity: 1;
   transform: scale(1);
 }
 
-.char-card.is-atlas-only:hover .card-glyph.is-atlas:not(.is-alt) {
+.char-card.is-atlas-only:hover .card-glyph.is-atlas.is-atlas-ready:not(.is-alt) {
   transform: scale(1.04);
 }
 
@@ -1542,6 +1788,10 @@ svg {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
   margin-top: 26px;
+}
+
+.about-card:last-child {
+  grid-column: 1 / -1;
 }
 
 .about-card {
@@ -2081,6 +2331,14 @@ svg {
 
   .filter-card {
     padding: 13px 16px 11px;
+  }
+
+  .loader-card {
+    padding: 11px 15px 10px;
+  }
+
+  .loader-hint {
+    font-size: 11px;
   }
 
   .filter-row {

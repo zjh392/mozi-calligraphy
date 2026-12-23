@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>墨字帖 · 楷书 · 行书 · 行楷书法字库</title>
-  <meta name="description" content="输入文字，查看田英章楷书、行书与荆霄鹏行楷字形；或留空按笔画浏览 6,876 个汉字。支持按作家与字体筛选。">
+  <title>墨字帖 · 楷书与行楷书法字库</title>
+  <meta name="description" content="输入文字，查看田英章楷书与荆霄鹏行楷字形；或留空按笔画浏览 6,875 个汉字。按需加载、可缓存到本机。">
   <meta name="theme-color" content="#f3eee3">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="assets/css/style.css?v=4">
+  <link rel="stylesheet" href="assets/css/style.css?v=9">
 </head>
 <body>
   <div class="paper-grain" aria-hidden="true"></div>
@@ -37,9 +37,9 @@
     <section class="hero" aria-labelledby="heroTitle">
       <div class="hero-inner">
         <div class="hero-copy">
-          <p class="eyebrow"><span class="eyebrow-line" aria-hidden="true"></span>田英章 · 荆霄鹏 · 三种书体</p>
+          <p class="eyebrow"><span class="eyebrow-line" aria-hidden="true"></span>田英章楷书 · 荆霄鹏行楷</p>
           <h1 id="heroTitle">把字帖，变成<br><em>随手可查</em>的字库。</h1>
-          <p class="hero-lead">输入一段文字，看它在楷书、行书、行楷里的落笔模样；<br class="br-wide">或者留空，按笔画翻遍字库里的每一个字。</p>
+          <p class="hero-lead">输入一段文字，看它在楷书、行楷里的落笔模样；<br class="br-wide">或者留空，按笔画翻遍字库里的每一个字。</p>
           <dl class="hero-stats" aria-label="字库统计">
             <div>
               <dt>收录字体</dt>
@@ -50,8 +50,8 @@
               <dd><span id="statChars">6,425</span><small>字</small></dd>
             </div>
             <div>
-              <dt>楷书 / 行书 / 行楷</dt>
-              <dd><span id="statKai">6,412</span><small> / </small><span id="statXing">986</span><small> / </small><span id="statXingkai">6,500</span></dd>
+              <dt>楷书 / 行楷</dt>
+              <dd><span id="statKai">6,412</span><small> / </small><span id="statXingkai">6,500</span></dd>
             </div>
           </dl>
         </div>
@@ -98,6 +98,20 @@
               <button class="link-btn" id="resetFilters" type="button" hidden>重置筛选</button>
             </div>
           </div>
+
+          <div class="paper-card loader-card" id="loaderCard" aria-label="字库加载与缓存进度">
+            <div class="loader-head">
+              <span class="loader-title"><span class="loader-dot" id="loaderDot" aria-hidden="true"></span>字库加载进度</span>
+              <span class="loader-percent" id="loaderPercent">0%</span>
+            </div>
+            <div class="progress-track" id="loaderBar" role="progressbar" aria-label="字库加载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <span class="progress-fill" id="loaderFill"></span>
+            </div>
+            <div class="loader-foot">
+              <p class="loader-hint" id="loaderHint">按需加载：用到哪一页，才加载哪一页</p>
+              <button class="link-btn loader-btn" id="cacheAllBtn" type="button">缓存全部到本机</button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -124,31 +138,21 @@
         </article>
         <article class="about-card">
           <span class="about-no">02</span>
-          <h3>行书 · 扫描字形图集</h3>
-          <p>《田英章行书字帖--快写技巧》PDF 是扫描件，没有字体文件。构建脚本取原书第 22–31 页《最常用1000字》的十个字格，逐格裁切、去底，拼成 10 张字形图集；字表按书中实际书写逐格校对。</p>
-          <ul class="about-facts">
-            <li><span>图集规模</span><strong>1,000 格</strong> · <span id="aboutXing">986</span> 个不同汉字</li>
-            <li><span>重见字</span>保留不同写法（如「地」有 3 种）</li>
-            <li><span>来源</span><code>田英章行书字帖--快写技巧.pdf</code></li>
-          </ul>
-        </article>
-        <article class="about-card">
-          <span class="about-no">03</span>
           <h3>行楷 · 扫描字形图集</h3>
           <p>《通用规范汉字7000字·行楷教学版》的 50 张扫描页，覆盖一级字表 3,500 字与二级字表 3,000 字。构建脚本先校正每页倾斜，按 11×13 字格切分，再把每个字与官方字表顺序一一对齐，去底后拼成 50 张图集。</p>
           <ul class="about-facts">
             <li><span>收录规模</span><strong id="aboutXingkai">6,500</strong> 字（3,500 + 3,000）</li>
-            <li><span>图集</span><strong>50 张</strong> · 每页 11×13 格</li>
+            <li><span>图集</span><strong>50 张</strong> · 每页 11×13 格，按需加载</li>
             <li><span>来源</span><code>通用规范汉字7000字·行楷教学版</code></li>
           </ul>
         </article>
         <article class="about-card">
-          <span class="about-no">04</span>
+          <span class="about-no">03</span>
           <h3>继续加入其他作家</h3>
-          <p>目前已内置田英章（楷书、行书）与荆霄鹏（行楷）两位作家。把新的字体文件按「作家-字体」命名放进 <code>sources/fonts/</code>，运行一条命令，作家与字体筛选会自动多出新选项。</p>
+          <p>当前展示田英章楷书与荆霄鹏行楷两种字体，作家与字体筛选均支持多选。把新的字体文件按「作家-字体」命名放进 <code>sources/fonts/</code>，运行一条命令即可扩展。田英章行书的字形数据仍保留在仓库中，暂时不展示，需要时用 <code>--with-xing</code> 可重新启用。</p>
           <pre class="code-block"><code>sources/fonts/王羲之-行书.ttf
 python tools/build_catalog.py</code></pre>
-          <p class="about-small">支持 .ttf / .otf / .woff / .woff2；字形统计与笔画排序自动补齐。行书字表以扫描页实际书写为准；行楷按官方一、二级字表顺序对齐。</p>
+          <p class="about-small">支持 .ttf / .otf / .woff / .woff2；字形统计、笔画排序与按需加载进度会自动补齐。行楷按官方一、二级字表顺序对齐。</p>
         </article>
       </div>
       <p class="about-copyright">字形与图集取自田英章、荆霄鹏两位先生的 PDF 字帖与扫描页，仅供学习、研究与个人欣赏；原书著作权归作者与出版方所有。仓库不包含 PDF 原件与扫描原图，如相关权利人认为不妥，请联系删除。</p>
@@ -161,7 +165,7 @@ python tools/build_catalog.py</code></pre>
         <span class="brand-seal brand-seal-sm" aria-hidden="true">墨</span>
         <span>墨字帖 <small>· 把字帖变成随手可查的字库</small></span>
       </div>
-      <p class="footer-meta" id="footerMeta">楷书 6,412 字 · 行书 986 字 · 行楷 6,500 字 · 共 6,876 字 · 笔画数据来自 Unicode Unihan</p>
+      <p class="footer-meta" id="footerMeta">楷书 6,412 字 · 行楷 6,500 字 · 共 6,875 字 · 笔画数据来自 Unicode Unihan</p>
     </div>
   </footer>
 
@@ -195,7 +199,7 @@ python tools/build_catalog.py</code></pre>
     <div class="noscript">墨字帖需要启用 JavaScript 才能显示字库，请在浏览器设置中允许脚本后刷新页面。</div>
   </noscript>
 
-  <script src="data/catalog.js?v=4" defer></script>
-  <script src="assets/js/app.js?v=4" defer></script>
+  <script src="data/catalog.js?v=9" defer></script>
+  <script src="assets/js/app.js?v=9" defer></script>
 </body>
 </html>
