@@ -181,6 +181,8 @@
     const cp = ch.codePointAt(0);
     if (cp < 0x80) return false; // ASCII 字母、数字、标点交给普通字体
     if (/[\p{P}\p{S}]/u.test(ch)) return false; // 中英文标点、符号、表情
+    if (/\p{N}/u.test(ch)) return false; // 〇、全角数字、圈号等数字形式不要求书法字形
+    if ((cp >= 0xff21 && cp <= 0xff3a) || (cp >= 0xff41 && cp <= 0xff5a)) return false; // 全角字母
     return true;
   }
 

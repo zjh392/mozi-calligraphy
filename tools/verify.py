@@ -163,7 +163,7 @@ def main() -> None:
     # 页面引用
     html = (ROOT / "index.html").read_text(encoding="utf-8")
     for ref in re.findall(r'(?:src|href)="((?:assets|data)/[^"]+)"', html):
-        if not (ROOT / ref).exists():
+        if not (ROOT / ref.split("?", 1)[0]).exists():
             fail(f"index.html 引用了不存在的文件：{ref}")
     for sel in ("statFonts", "statChars", "statXingkai", "aboutXingkai"):
         if f'id="{sel}"' not in html:
