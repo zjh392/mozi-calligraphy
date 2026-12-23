@@ -103,14 +103,17 @@
           kind: 'atlas',
           fontId: font.id,
           pageIndex,
-          label: `${font.writer} · ${font.style}第 ${cfg.pages[pageIndex]} 页`,
+          label: `${font.writer} · ${font.style} · 第 ${cfg.pages[pageIndex]} 页`,
         });
       });
     }
   }
   const RESOURCE_BY_KEY = new Map(ALL_RESOURCES.map((res) => [res.key, res]));
   const RESOURCE_STATE = new Map(
-    ALL_RESOURCES.map((res) => [res.key, { ...res, status: 'idle', loaded: 0, fromCache: false }])
+    ALL_RESOURCES.map((res) => [
+      res.key,
+      { ...res, status: 'idle', loaded: 0, fromCache: false, chars: [] },
+    ])
   );
   const TOTAL_BYTES = DATA.totalBytes || ALL_RESOURCES.reduce((sum, res) => sum + (res.bytes || 0), 0);
   const CACHE_API = typeof caches !== 'undefined' && /^https?:$/.test(location.protocol);
@@ -165,6 +168,7 @@
   const loaderFill = $('#loaderFill');
   const loaderPercent = $('#loaderPercent');
   const loaderBar = $('#loaderBar');
+  const loaderBarText = $('#loaderBarText');
   const loaderHint = $('#loaderHint');
   const cacheAllBtn = $('#cacheAllBtn');
   const stage = $('#stage');
@@ -297,14 +301,17 @@
     }
     const total = TOTAL_BYTES || loaded || 1;
     const pct = allDone ? 100 : Math.max(0, Math.min(99, Math.floor((loaded / total) * 100)));
+    const pctText = pct + '%';
     loaderFill.style.width = pct + '%';
     loaderBar.setAttribute('aria-valuenow', String(pct));
-    loaderPercent.textContent = pct + '%';
+    loaderPercent.textContent = pctText;
+    if (loaderBarText) loaderBarText.textContent = pctText;
 
     const busy = cachingAll || active.length > 0;
     loaderCard.classList.toggle('is-loading', busy);
     loaderCard.classList.toggle('is-complete', allDone && !busy);
     loaderCard.classList.toggle('is-error', hasError && !busy);
+    loaderCard.classList.toggle('is-over-half', pct >= 50);
 
     let hint;
     if (allDone) {
@@ -314,11 +321,47 @@
     } else if (cachingAll) {
       hint = `正在缓存全部字库… 已加载 ${formatMB(loaded)} / ${formatMB(total)}`;
     } else if (active.length) {
-      const names = active
-        .slice(0, 2)
-        .map((r) => r.label)
-        .join('、');
-      hint = `正在加载 ${names}${active.length > 2 ? ` 等 ${active.length} 项` : ''}…（${formatMB(loaded)} / ${formatMB(total)}）`;
+      const atlasActive = active.filter((r) => r.kind === 'atlas');
+      const fontActive = active.filter((r) => r.kind === 'font');
+      const chars = [];
+      const seenChars = new Set();
+      for (const res of atlasActive) {
+        for (const ch of res.chars || []) {
+          if (!ch || seenChars.has(ch)) continue;
+          seenChars.add(ch);
+          chars.push(ch);
+        }
+      }
+      // 行帖预览时按输入文字的先后顺序展示「正在下载」的字
+      if (chars.length && state.text.trim()) {
+        const textChars = Array.from(state.text);
+        chars.sort((a, b) => {
+          const ia = textChars.indexOf(a);
+          const ib = textChars.indexOf(b);
+          if (ia === -1 && ib === -1) return 0;
+          if (ia === -1) return 1;
+          if (ib === -1) return -1;
+          return ia - ib;
+        });
+      }
+      let action;
+      if (chars.length) {
+        const shown = chars.slice(0, 8).join('、') + (chars.length > 8 ? ` 等 ${chars.length} 字` : '');
+        const where =
+          atlasActive.length === 1 ? `（${atlasActive[0].label}）` : `（行楷 ${atlasActive.length} 页图集）`;
+        action = `正在下载：${shown}${where}…`;
+        if (fontActive.length) {
+          action += ` 另加载 ${fontActive.map((r) => r.label).join('、')}…`;
+        }
+      } else if (atlasActive.length) {
+        action = `正在下载：${atlasActive[0].label}${atlasActive.length > 1 ? ` 等 ${atlasActive.length} 页图集` : ''}…`;
+        if (fontActive.length) {
+          action += ` 另加载 ${fontActive.map((r) => r.label).join('、')}…`;
+        }
+      } else {
+        action = `正在下载：${fontActive.map((r) => r.label).join('、')}…`;
+      }
+      hint = `${action} 已加载 ${formatMB(loaded)} / ${formatMB(total)}`;
     } else if (hasError) {
       hint = `部分资源加载失败（已加载 ${formatMB(loaded)} / ${formatMB(total)}），可点右侧重试`;
     } else {
@@ -457,12 +500,25 @@
     }
   }
 
-  function ensureAtlasUrl(fontId, pageIndex) {
+  function ensureAtlasUrl(fontId, pageIndex, chars = []) {
     const key = `atlas:${fontId}:${pageIndex}`;
-    if (atlasObjectUrls.has(key)) return Promise.resolve(atlasObjectUrls.get(key));
-    if (atlasUrlPromises.has(key)) return atlasUrlPromises.get(key);
     const res = atlasResource(fontId, pageIndex);
     if (!res) return Promise.reject(new Error(`未知图集页 ${fontId}#${pageIndex}`));
+    const st = RESOURCE_STATE.get(res.key);
+
+    // 把触发本次下载的字记到资源状态里，进度条便能显示「正在下载：永、和…」
+    let charsChanged = false;
+    for (const ch of chars) {
+      if (ch && !st.chars.includes(ch)) {
+        st.chars.push(ch);
+        charsChanged = true;
+      }
+    }
+    if (atlasObjectUrls.has(key)) return Promise.resolve(atlasObjectUrls.get(key));
+    if (atlasUrlPromises.has(key)) {
+      if (charsChanged && st.status === 'loading') updateLoaderUI();
+      return atlasUrlPromises.get(key);
+    }
 
     let promise;
     if (CACHE_API) {
@@ -474,7 +530,6 @@
       });
     } else {
       // file:// 等不支持 Cache Storage 的环境：用 Image 预加载原始文件，直接作为背景地址
-      const st = RESOURCE_STATE.get(res.key);
       if (!st.promise) {
         st.status = 'loading';
         st.loaded = 0;
@@ -862,12 +917,13 @@
   /* ------------------------------------------------------------------------
      字帖预览
      ------------------------------------------------------------------------ */
-  function atlasGlyphHtml(font, cell, { className = 'glyph glyph-atlas', aria = null, lazy = false } = {}) {
+  function atlasGlyphHtml(font, cell, { className = 'glyph glyph-atlas', aria = null, lazy = false, char = '' } = {}) {
     const cells = ATLAS_CELLS.get(font.id);
     const pos = cells ? cells[cell] : null;
     if (!pos) return '';
     const label = aria ? ` role="img" aria-label="${esc(aria)}"` : ' aria-hidden="true"';
-    return `<span class="${className}" style="--bx:${pos.bx};--by:${pos.by};--bw:${pos.bw};--bh:${pos.bh}" data-atlas-font="${esc(font.id)}" data-atlas-page="${pos.pageIndex}" data-atlas-cell="${cell}"${lazy ? ' data-atlas-lazy="1"' : ''}${label}></span>`;
+    const charAttr = char ? ` data-atlas-char="${esc(char)}"` : '';
+    return `<span class="${className}" style="--bx:${pos.bx};--by:${pos.by};--bw:${pos.bw};--bh:${pos.bh}" data-atlas-font="${esc(font.id)}" data-atlas-page="${pos.pageIndex}" data-atlas-cell="${cell}"${charAttr}${lazy ? ' data-atlas-lazy="1"' : ''}${label}></span>`;
   }
 
   // 矢量字体加载前/失败时的回退顺序：系统楷体优先，绝不再落到默认黑体
@@ -894,15 +950,19 @@
           fontId: el.dataset.atlasFont,
           pageIndex: Number(el.dataset.atlasPage),
           els: [],
+          chars: [],
         });
       }
-      groups.get(key).els.push(el);
+      const group = groups.get(key);
+      group.els.push(el);
+      const ch = el.dataset.atlasChar;
+      if (ch && !group.chars.includes(ch)) group.chars.push(ch);
     });
     for (const group of groups.values()) {
       group.els.forEach((el) => {
         el.dataset.atlasLoading = '1';
       });
-      ensureAtlasUrl(group.fontId, group.pageIndex)
+      ensureAtlasUrl(group.fontId, group.pageIndex, group.chars)
         .then((url) => {
           group.els.forEach((el) => {
             el.style.backgroundImage = `url("${url}")`;
@@ -991,7 +1051,7 @@
         covered++;
         tokenHtml =
           font.kind === 'atlas'
-            ? atlasGlyphHtml(font, atlasCellList(font, ch)[0], { aria: ch })
+            ? atlasGlyphHtml(font, atlasCellList(font, ch)[0], { aria: ch, char: ch })
             : fontGlyphHtml(font, ch);
       } else {
         if (!missing.includes(ch)) missing.push(ch);
@@ -1125,6 +1185,7 @@
         ? atlasGlyphHtml(primary, atlasCellList(primary, item.ch)[0], {
             className: 'card-glyph is-atlas',
             aria: null,
+            char: item.ch,
           })
         : fontGlyphHtml(primary, item.ch, 'card-glyph is-font');
     const altHtml = alt
@@ -1132,6 +1193,7 @@
           className: 'card-glyph is-atlas is-alt',
           aria: null,
           lazy: true,
+          char: item.ch,
         })
       : '';
     const badges = available
@@ -1434,7 +1496,7 @@
         const glyph =
           f.kind === 'font'
             ? fontGlyphHtml(f, ch, 'style-glyph is-font')
-            : atlasGlyphHtml(f, tile.cell, { className: 'style-glyph is-atlas', aria: ch });
+            : atlasGlyphHtml(f, tile.cell, { className: 'style-glyph is-atlas', aria: ch, char: ch });
         const small = tile.variants && tile.variants > 1 ? `写法 ${tile.variant} / ${tile.variants}` : kind;
         return `
           <div class="style-tile">
