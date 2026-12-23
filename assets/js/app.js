@@ -127,6 +127,8 @@
       { ...res, status: 'idle', loaded: 0, fromCache: false, chars: [] },
     ])
   );
+  // 当前输入文字所需的资源：加载时优先于后台自动缓存
+  let PRIORITY_KEYS = new Set();
   const TOTAL_BYTES = DATA.totalBytes || ALL_RESOURCES.reduce((sum, res) => sum + (res.bytes || 0), 0);
   const CACHE_API = typeof caches !== 'undefined' && /^https?:$/.test(location.protocol);
   const CACHE_NAME = `mozi-assets-${DATA.generated || 'v2'}-${TOTAL_BYTES}`;
@@ -298,6 +300,41 @@
     return RESOURCE_BY_KEY.get(`atlas:${fontId}:${pageIndex}`);
   }
 
+  function priorityResources() {
+    const list = [];
+    for (const key of PRIORITY_KEYS) {
+      const res = RESOURCE_STATE.get(key);
+      if (!res) continue;
+      if (res.status === 'cached' || res.status === 'done' || res.status === 'error') continue;
+      list.push(res);
+    }
+    return list;
+  }
+
+  function setPriorityForText(fonts, units) {
+    const keys = new Set();
+    for (const font of fonts) {
+      if (font.kind === 'font') {
+        keys.add(`font:${font.id}`);
+        continue;
+      }
+      if (font.kind !== 'atlas') continue;
+      const cells = ATLAS_CELLS.get(font.id);
+      if (!cells) continue;
+      for (const ch of units) {
+        for (const cell of atlasCellList(font, ch)) {
+          const pos = cells[cell];
+          if (pos) keys.add(`atlas:${font.id}:${pos.pageIndex}`);
+        }
+      }
+    }
+    PRIORITY_KEYS = keys;
+  }
+
+  function clearPriorityResources() {
+    if (PRIORITY_KEYS.size) PRIORITY_KEYS = new Set();
+  }
+
   // 字帖预览时按输入文字的先后顺序展示正在下载的字
   function orderCharsForText(chars) {
     const result = chars.filter(Boolean);
@@ -347,6 +384,7 @@
     loaderCard.classList.toggle('is-error', hasError && !busy);
     loaderCard.classList.toggle('is-over-half', pct >= 50);
 
+    const priorityPending = priorityResources();
     let hint;
     if (allDone) {
       hint = allCached
@@ -354,23 +392,54 @@
         : cacheUsable
         ? '全部字库已加载完成，本次可正常使用（部分资源未能写入本机缓存）'
         : '全部字形已加载完成（当前环境不支持本机缓存）';
+    } else if (priorityPending.length) {
+      // 输入文字后，先把这段文字用到的字体/图集页排在后台自动缓存前面加载
+      const pFonts = priorityPending.filter((r) => r.kind === 'font');
+      const pAtlas = priorityPending.filter((r) => r.kind === 'atlas');
+      const pendingPages = new Set(pAtlas.map((r) => r.key));
+      const fonts = activeFonts();
+      const chars = [];
+      for (const ch of new Set(Array.from(state.text))) {
+        if (!needsCoverage(ch)) continue;
+        let needed = pFonts.length > 0;
+        if (!needed) {
+          for (const font of fonts) {
+            if (font.kind !== 'atlas') continue;
+            const cells = ATLAS_CELLS.get(font.id);
+            if (!cells) continue;
+            for (const cell of atlasCellList(font, ch)) {
+              const pos = cells[cell];
+              if (pos && pendingPages.has(`atlas:${font.id}:${pos.pageIndex}`)) {
+                needed = true;
+                break;
+              }
+            }
+            if (needed) break;
+          }
+        }
+        if (needed) chars.push(ch);
+      }
+      const charText = chars.length
+        ? `：${chars.slice(0, 8).join('、')}${chars.length > 8 ? ` 等 ${chars.length} 字` : ''}`
+        : '';
+      const where = [];
+      if (pFonts.length) where.push(...pFonts.map((r) => r.label));
+      if (pAtlas.length) {
+        if (pAtlas.length === 1) {
+          where.push(pAtlas[0].label);
+        } else {
+          const styleName = pAtlas[0].label.split(' · ')[1] || '图集';
+          where.push(`${styleName} ${pAtlas.length} 页图集`);
+        }
+      }
+      let text = `正在优先加载当前文字${charText}${where.length ? `（${where.join('、')}）` : ''}… 已加载 ${formatMB(loaded)} / ${formatMB(total)}`;
+      if (cachingAll) text += '；加载完当前文字后继续缓存其余字库';
+      hint = text;
     } else if (cachingAll) {
       const atlasActive = active.filter((r) => r.kind === 'atlas');
       const fontActive = active.filter((r) => r.kind === 'font');
       let detail = '';
-      // 用户正在输入文字时，优先显示这段文字里正随自动缓存一起下载的字
-      if (state.text.trim() && atlasActive.length) {
-        const textChars = Array.from(new Set(Array.from(state.text)));
-        const activeChars = new Set();
-        for (const res of atlasActive) {
-          for (const ch of res.chars || []) activeChars.add(ch);
-        }
-        const current = textChars.filter((ch) => activeChars.has(ch));
-        if (current.length) {
-          detail = `（正在下载：${current.slice(0, 8).join('、')}${current.length > 8 ? ` 等 ${current.length} 字` : ''}）`;
-        }
-      }
-      if (!detail && atlasActive.length) {
+      if (atlasActive.length) {
         const first = atlasActive[0];
         const pageChars = orderCharsForText(first.chars || []);
         const charText = pageChars.length
@@ -437,6 +506,9 @@
       if (allDone) {
         cacheAllBtn.disabled = true;
         cacheAllBtn.textContent = allCached ? '已全部缓存 ✓' : '已全部加载 ✓';
+      } else if (cachingAll && priorityPending.length) {
+        cacheAllBtn.disabled = true;
+        cacheAllBtn.textContent = '优先加载中…';
       } else if (cachingAll) {
         cacheAllBtn.disabled = true;
         cacheAllBtn.textContent = '正在缓存…';
@@ -897,7 +969,19 @@
     });
     const worker = async () => {
       while (queue.length) {
+        // 当前输入文字所需资源优先：后台自动缓存先暂停，等优先资源加载完再继续
+        if (priorityResources().length) {
+          await new Promise((resolve) => setTimeout(resolve, 80));
+          continue;
+        }
         const res = queue.shift();
+        if (!res) break;
+        if (res.kind === 'font') {
+          const font = FONTS.find((f) => f.id === res.fontId);
+          if (font && font._ready) continue;
+        } else if (res.status === 'done' || res.status === 'cached') {
+          continue;
+        }
         if (res.status === 'loading' && res.promise) {
           try {
             await res.promise;
@@ -934,7 +1018,8 @@
       }
     };
     try {
-      await Promise.all([worker(), worker(), worker()]);
+      // 后台普通缓存用 2 个并发，给输入文字触发的优先加载留出连接与带宽
+      await Promise.all([worker(), worker()]);
     } finally {
       cachingAll = false;
       updateLoaderUI();
@@ -942,33 +1027,25 @@
     }
   }
 
-  // 默认自动把全部字库缓存到本机：页面空闲后开始，已缓存的部分不会重复下载
+  // 默认自动把全部字库缓存到本机：页面打开、扫描完已有缓存后立即开始
   let autoCacheScheduled = false;
 
   function scheduleAutoCache() {
     if (autoCacheScheduled) return;
     autoCacheScheduled = true;
-    if (!cacheUsable) return;
-    const start = () => {
-      if (!cacheUsable || cachingAll) return;
-      let allDone = true;
-      for (const res of RESOURCE_STATE.values()) {
-        if (res.status !== 'cached' && res.status !== 'done') {
-          allDone = false;
-          break;
-        }
+    if (!cacheUsable || cachingAll) return;
+    let allDone = true;
+    for (const res of RESOURCE_STATE.values()) {
+      if (res.status !== 'cached' && res.status !== 'done') {
+        allDone = false;
+        break;
       }
-      if (allDone) {
-        updateLoaderUI();
-        return;
-      }
-      cacheAllResources();
-    };
-    if (typeof window.requestIdleCallback === 'function') {
-      window.requestIdleCallback(start, { timeout: 900 });
-    } else {
-      setTimeout(start, 300);
     }
+    if (allDone) {
+      updateLoaderUI();
+      return;
+    }
+    cacheAllResources();
   }
 
   function hydrateStatic() {
@@ -1198,6 +1275,8 @@
 
     stage.style.setProperty('--preview-size', state.previewSize + 'px');
 
+    if (mode === 'browse') clearPriorityResources();
+
     // 首屏/手机端：字库总览进入视口附近后才激活；输入文字则立即进入预览
     if (mode === 'preview' || options.fromInput) state.stageActivated = true;
     if (mode === 'browse' && !state.stageActivated) {
@@ -1205,8 +1284,12 @@
       return;
     }
 
-    // 矢量字体按需加载：未就绪时先显示加载占位，字体失败才回退系统楷体
+    // 输入文字时把当前文字所需字体/图集页标记为优先，后台缓存先让路
     const fonts = activeFonts();
+    if (mode === 'preview') setPriorityForText(fonts, Array.from(state.text));
+    updateLoaderUI();
+
+    // 矢量字体按需加载：未就绪时先显示加载占位，字体失败才回退系统楷体
     const pendingFonts = fonts.filter((f) => f.kind === 'font' && !f._ready && !f._failed);
     if (pendingFonts.length) {
       pendingFonts.forEach((font) => ensureFontReady(font));
