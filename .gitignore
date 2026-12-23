@@ -1,0 +1,24 @@
+# 原始 PDF 字帖、扫描页与照片：版权归原作者与出版方所有，不随仓库分发
+*.pdf
+*.jpg
+*.jpeg
+*.bmp
+*.tif
+*.tiff
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# 构建缓存（Unihan.zip 等）
+tools/_build/
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/

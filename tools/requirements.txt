@@ -1,0 +1,7 @@
+# 仅重新提取 PDF 或扩展字体时需要；只运行网页不需要安装任何依赖。
+pymupdf>=1.24
+fonttools>=4.50
+brotli>=1.1
+pillow>=10
+numpy>=1.26
+opencv-python-headless>=4.9

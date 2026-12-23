@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>墨字帖 · 田英章书法字库</title>
+  <meta name="description" content="输入文字，查看田英章楷书、行书字形；或留空按笔画浏览全部汉字。支持按作家与字体筛选。">
+  <meta name="theme-color" content="#f3eee3">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <div class="paper-grain" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#top" id="brandLink" aria-label="墨字帖，回到顶部">
+        <span class="brand-seal" aria-hidden="true">墨</span>
+        <span class="brand-text">
+          <strong>墨字帖</strong>
+          <small>田英章书法字库</small>
+        </span>
+      </a>
+      <nav class="header-nav" aria-label="页面导航">
+        <a href="#stage" id="navPreview">字帖</a>
+        <a href="#stage" id="navBrowse">字库总览</a>
+        <a href="#about">字库说明</a>
+        <a class="nav-repo" id="repoLink" href="https://github.com/zjh392/mozi-calligraphy" target="_blank" rel="noopener">
+          GitHub <span aria-hidden="true">↗</span>
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- 首屏：主题文案 + 书写台 -->
+    <section class="hero" aria-labelledby="heroTitle">
+      <div class="hero-inner">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="eyebrow-line" aria-hidden="true"></span>田英章 · 楷书与行书</p>
+          <h1 id="heroTitle">把字帖，变成<br><em>随手可查</em>的字库。</h1>
+          <p class="hero-lead">输入一段文字，看它在纸上落笔的模样；<br class="br-wide">或者留空，按笔画翻遍字库里的每一个字。</p>
+          <dl class="hero-stats" aria-label="字库统计">
+            <div>
+              <dt>收录字体</dt>
+              <dd><span id="statFonts">2</span><small>种</small></dd>
+            </div>
+            <div>
+              <dt>不同汉字</dt>
+              <dd><span id="statChars">6,425</span><small>字</small></dd>
+            </div>
+            <div>
+              <dt>楷书 / 行书</dt>
+              <dd><span id="statKai">6,412</span><small> / </small><span id="statXing">986</span></dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="studio">
+          <div class="paper-card input-card">
+            <div class="input-head">
+              <label for="textInput" class="input-title">
+                <span class="mini-seal" aria-hidden="true">书</span>书写台
+              </label>
+              <span class="input-hint">输入即更新 · 留空则浏览全部</span>
+            </div>
+            <textarea
+              id="textInput"
+              rows="2"
+              maxlength="800"
+              placeholder="输入文字，如：永和九年…"
+              spellcheck="false"
+              autocomplete="off"
+              autocapitalize="off"
+              aria-describedby="inputHelp"
+            ></textarea>
+            <div class="input-foot">
+              <div class="samples" id="sampleChips" aria-label="试试这些句子"></div>
+              <div class="input-actions">
+                <span class="char-count" id="charCount" aria-live="polite">0 字</span>
+                <button class="btn btn-ghost btn-sm" id="clearBtn" type="button" hidden>清空</button>
+              </div>
+            </div>
+            <p class="sr-only" id="inputHelp">标点、数字和换行会按普通文本显示；当前字库未收录的汉字会以虚线框标出。</p>
+          </div>
+
+          <div class="paper-card filter-card" aria-label="筛选条件">
+            <div class="filter-row">
+              <span class="filter-label">作家</span>
+              <div class="chips" id="writerChips" role="group" aria-label="按作家筛选"></div>
+            </div>
+            <div class="filter-row">
+              <span class="filter-label">字体</span>
+              <div class="chips" id="fontChips" role="group" aria-label="按字体筛选"></div>
+            </div>
+            <div class="filter-foot">
+              <span class="filter-summary" id="filterSummary"></span>
+              <button class="link-btn" id="resetFilters" type="button" hidden>重置筛选</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 预览 / 字库总览 -->
+    <section class="stage" id="stage" aria-live="polite" aria-label="字帖与字库内容"></section>
+
+    <!-- 说明 -->
+    <section class="about" id="about" aria-labelledby="aboutTitle">
+      <div class="section-heading">
+        <p class="eyebrow"><span class="eyebrow-line" aria-hidden="true"></span>关于字库</p>
+        <h2 id="aboutTitle">这套字库从哪里来</h2>
+      </div>
+      <div class="about-grid">
+        <article class="about-card">
+          <span class="about-no">01</span>
+          <h3>楷书 · 矢量字库</h3>
+          <p>《田英章楷书7000常用字》PDF 内嵌了按 254 字切分的书写字体子集。构建脚本把它们逐字对齐、合并还原成一套可用的 WOFF2 矢量字库，所以任意放大都清晰。</p>
+          <ul class="about-facts">
+            <li><span>实际提取</span><strong id="aboutKai">6,412</strong> 个不同字形</li>
+            <li><span>文件大小</span><strong>约 1.3 MB</strong></li>
+            <li><span>来源</span><code>田英章楷书7000常用字.pdf</code></li>
+          </ul>
+        </article>
+        <article class="about-card">
+          <span class="about-no">02</span>
+          <h3>行书 · 扫描字形图集</h3>
+          <p>《田英章行书字帖--快写技巧》PDF 是扫描件，没有字体文件。构建脚本取原书第 22–31 页《最常用1000字》的十个字格，逐格裁切、去底，拼成 10 张字形图集；字表按书中实际书写逐格校对。</p>
+          <ul class="about-facts">
+            <li><span>图集规模</span><strong>1,000 格</strong> · <span id="aboutXing">986</span> 个不同汉字</li>
+            <li><span>重见字</span>保留不同写法（如「地」有 3 种）</li>
+            <li><span>来源</span><code>田英章行书字帖--快写技巧.pdf</code></li>
+          </ul>
+        </article>
+        <article class="about-card">
+          <span class="about-no">03</span>
+          <h3>继续加入其他作家</h3>
+          <p>当前文件夹里只有田英章先生的两本 PDF，所以内置了「田英章」一位作家、两种书体。界面与数据已经按多作家、多字体设计：把字体文件按「作家-字体」命名放进 <code>sources/fonts/</code>，再运行一条命令即可扩展。</p>
+          <pre class="code-block"><code>sources/fonts/王羲之-行书.ttf
+python tools/build_catalog.py</code></pre>
+          <p class="about-small">支持 .ttf / .otf / .woff / .woff2；字形统计与笔画排序会自动补齐。行书字表以扫描页实际书写为准，与常见网络版《最常用1000字》字序略有出入。</p>
+        </article>
+      </div>
+      <p class="about-copyright">字形与图集取自本地 PDF 字帖，仅供学习、研究与个人欣赏；原书著作权归作者与出版方所有。仓库不包含 PDF 原件，如相关权利人认为不妥，请联系删除。</p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <span class="brand-seal brand-seal-sm" aria-hidden="true">墨</span>
+        <span>墨字帖 <small>· 把字帖变成随手可查的字库</small></span>
+      </div>
+      <p class="footer-meta" id="footerMeta">楷书 6,412 字 · 行书 986 字 · 笔画数据来自 Unicode Unihan</p>
+    </div>
+  </footer>
+
+  <!-- 单字详情 -->
+  <dialog class="char-dialog" id="charDialog" aria-labelledby="dialogTitle">
+    <div class="dialog-paper">
+      <button class="dialog-close" id="dialogClose" type="button" aria-label="关闭详情" title="关闭（Esc）">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+      <header class="dialog-head">
+        <div class="dialog-char" id="dialogTitle" aria-live="polite"></div>
+        <div class="dialog-meta">
+          <span class="meta-pill meta-stroke" id="dialogStrokes"></span>
+          <span class="meta-pill" id="dialogCode"></span>
+          <span class="meta-pill" id="dialogCount"></span>
+        </div>
+        <p class="dialog-sub" id="dialogSub"></p>
+      </header>
+      <div class="style-grid" id="dialogTiles"></div>
+      <footer class="dialog-foot">
+        <button class="btn btn-primary" id="dialogUse" type="button">用这个字写一张</button>
+        <button class="btn btn-ghost" id="dialogCopy" type="button">复制字符</button>
+        <span class="dialog-tip">提示：点击空白处或按 Esc 关闭</span>
+      </footer>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <noscript>
+    <div class="noscript">墨字帖需要启用 JavaScript 才能显示字库，请在浏览器设置中允许脚本后刷新页面。</div>
+  </noscript>
+
+  <script src="data/catalog.js" defer></script>
+  <script src="assets/js/app.js" defer></script>
+</body>
+</html>
